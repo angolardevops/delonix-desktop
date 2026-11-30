@@ -23,4 +23,4 @@ pub mod node_client;
 pub use cli_bridge::CliBridge;
 pub use context::LocalContext;
 pub use error::{CoreError, Result};
-pub use node_client::NodeClient;
+pub use node_client::{NodeClient, TlsMaterial, Transport};

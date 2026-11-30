@@ -37,7 +37,7 @@ fn run() -> delonix_desktop_core::Result<()> {
 
     // ── 1. Contrato: raiz hipermédia ────────────────────────────────────
     let node = NodeClient::from_env();
-    println!("→ node-api socket: {}", node.socket().display());
+    println!("→ node-api em: {}", node.transport().display());
     let root = node.api_root()?;
     println!("  api_version = {}", root.api_version);
     let served: Vec<&str> = root.links.iter().map(|l| l.rel.as_str()).collect();

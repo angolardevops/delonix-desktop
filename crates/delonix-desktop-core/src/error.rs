@@ -22,6 +22,14 @@ pub enum CoreError {
     },
     /// Resposta malformada ao nível do transporte HTTP.
     Protocol(String),
+    /// O canal TLS não se estabeleceu: material em falta, ilegível, ou o
+    /// certificado do nó não encadeia na CA que este cliente afixa. Separado do
+    /// `Connect` de propósito — "o nó não atende" e "o nó atendeu e não provou
+    /// quem é" pedem coisas diferentes a quem está a ler.
+    Tls {
+        endpoint: String,
+        detail: String,
+    },
     /// Não foi possível lançar o binário `delonix` (ponte CLI).
     Spawn {
         bin: String,
@@ -47,6 +55,9 @@ impl fmt::Display for CoreError {
                 write!(f, "node-api respondeu {status}: {detail}")
             }
             CoreError::Protocol(m) => write!(f, "protocolo: {m}"),
+            CoreError::Tls { endpoint, detail } => {
+                write!(f, "TLS com {endpoint} falhou: {detail}")
+            }
             CoreError::Spawn { bin, source } => {
                 write!(f, "não foi possível lançar {bin}: {source}")
             }
