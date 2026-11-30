@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
     "build:web": "npm run build -w apps/desktop"
   },
   "overrides": {

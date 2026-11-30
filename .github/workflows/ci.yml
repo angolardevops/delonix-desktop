@@ -1,8 +1,11 @@
 name: CI
 
+# Sem filtro de ramo no `pull_request`: com `branches: [main, develop]`, um PR
+# entre ramos de funcionalidade não disparava NADA e o GitHub mostrava a lista
+# de checks vazia — que se lê como "verde" e é "não-medido". Agora todo o PR é
+# medido, incluindo os que empilham sobre outro ramo de trabalho.
 on:
   pull_request:
-    branches: [main, develop]
   push:
     branches: [main, develop]
 
@@ -16,8 +19,16 @@ permissions:
 
 jobs:
   rust:
+    # Nas três plataformas que o `release.yml` publica. Compilar só em Linux e
+    # descobrir uma quebra de Windows ao cortar uma versão é descobri-la no pior
+    # momento possível — e há código que SÓ existe numa plataforma (o
+    # `cfg(unix)` do transporte por socket), que um único alvo nunca exercita.
     name: Rust (build + test)
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,9 +40,13 @@ jobs:
       - name: Cache de build
         uses: Swatinem/rust-cache@v2
 
+      # A formatação não depende da plataforma: uma vez chega.
       - name: Formatação (fmt --check)
+        if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
 
+      # O clippy corre nas três DE PROPÓSITO: o que muda entre plataformas é o
+      # código atrás de `cfg`, e esse é exactamente o que um alvo só nunca vê.
       - name: Lint (clippy -D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -61,6 +76,12 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      # Os testes do frontend existiam e não corriam em lado nenhum: 22
+      # ficheiros, 273 casos, nenhum workflow a chamá-los. Um conjunto de
+      # testes que ninguém corre não é uma rede — é um ficheiro.
+      - name: Testes
+        run: npm test
 
       - name: Build web
         run: npm run build:web
