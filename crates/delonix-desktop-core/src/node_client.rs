@@ -29,8 +29,7 @@ use serde::de::DeserializeOwned;
 
 use crate::error::{CoreError, Result};
 use crate::model::{
-    ApiRoot, Health, ListProviders, NodeInfo, Operation, SnapshotList, Vm, VmCreate,
-    VmList,
+    ApiRoot, Health, ListProviders, NodeInfo, Operation, SnapshotList, Vm, VmCreate, VmList,
 };
 
 /// O namespace de isolamento por defeito do contrato (empty = `default`). A
@@ -192,6 +191,14 @@ pub fn transport_from_addr(addr: &str, var: impl Fn(&str) -> Option<String>) -> 
 #[derive(Debug, Clone)]
 pub struct NodeClient {
     transport: Transport,
+    /// Tempo-limite de leitura e escrita, posto por cada transporte ao ligar.
+    ///
+    /// Há uma combinação em que nenhum transporte existe — uma plataforma sem
+    /// sockets Unix e sem a feature `tls` — e aí este campo não chega a ser
+    /// lido. O `allow` é dessa combinação e só dela, para que o campo continue
+    /// a contar como morto em qualquer outra. Encontrado pela matriz de CI na
+    /// primeira vez que isto foi compilado em Windows.
+    #[cfg_attr(all(not(unix), not(feature = "tls")), allow(dead_code))]
     timeout: Duration,
 }
 
@@ -800,7 +807,12 @@ fn tls_config(tls: &TlsMaterial, endpoint: &str) -> Result<std::sync::Arc<rustls
     }
     let key = rustls_pemfile::private_key(&mut open(&tls.key)?)
         .map_err(|e| err(format!("{}: {e}", tls.key.display())))?
-        .ok_or_else(|| err(format!("{} não tem nenhuma chave privada", tls.key.display())))?;
+        .ok_or_else(|| {
+            err(format!(
+                "{} não tem nenhuma chave privada",
+                tls.key.display()
+            ))
+        })?;
 
     rustls::ClientConfig::builder()
         .with_root_certificates(roots)
@@ -917,7 +929,10 @@ mod transport_tests {
         match e {
             CoreError::Tls { endpoint, detail } => {
                 assert_eq!(endpoint, "tcp://no:9443");
-                assert!(detail.contains("tls"), "a razão tem de nomear a feature: {detail}");
+                assert!(
+                    detail.contains("tls"),
+                    "a razão tem de nomear a feature: {detail}"
+                );
             }
             other => panic!("esperava Tls, veio {other}"),
         }
@@ -940,7 +955,10 @@ mod transport_tests {
         let e = c.get_raw("/v1").expect_err("tinha de recusar");
         match e {
             CoreError::Tls { detail, .. } => {
-                assert!(detail.contains("node-ca.crt"), "tem de nomear o ficheiro: {detail}")
+                assert!(
+                    detail.contains("node-ca.crt"),
+                    "tem de nomear o ficheiro: {detail}"
+                )
             }
             other => panic!("esperava Tls, veio {other}"),
         }
