@@ -1,0 +1,13 @@
+[package]
+name = "delonix-fake-node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Nenhuma dependência, de propósito. O falso NÃO usa os tipos do
+# `delonix-desktop-core`: se os partilhasse, um teste contra ele provaria que o
+# cliente concorda consigo próprio. Aqui as respostas são JSON escrito à mão,
+# com a forma que o nó devolve, e o cliente tem de a saber ler.
+[dependencies]

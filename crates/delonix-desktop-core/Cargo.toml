@@ -25,3 +25,9 @@ rustls-pki-types = { version = "1", optional = true }
 [[bin]]
 name = "delonix-desktop-proof"
 path = "src/bin/proof.rs"
+
+[dev-dependencies]
+# O nó falso, para os testes de transporte. Só de desenvolvimento: nada do que
+# se publica depende dele.
+delonix-fake-node = { path = "../delonix-fake-node" }
+serde_json.workspace = true
