@@ -27,7 +27,40 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Os labels de macOS estão FIXADOS, e as duas arquitecturas estão aqui.
+        #
+        # Medido em 2026-12-01, não deduzido: de sete tentativas em `macos-latest`,
+        # TRÊS nunca receberam runner — mortas aos ~15 minutos com zero passos
+        # registados. A anotação que o GitHub deixa no job diz-nos porquê, nas
+        # palavras dele:
+        #
+        #   [failure] The job was not acquired by Runner of type hosted even
+        #             after multiple attempts
+        #   [notice]  Due to capacity constraints, jobs targeting macOS arm64
+        #             runners may experience longer queue times.
+        #
+        # Ou seja: é escassez de capacidade de macOS **arm64**, e o GitHub já
+        # tentou várias vezes antes de desistir — um retry nosso não acrescentaria
+        # nada. Nenhuma mudança neste ficheiro cura isso; só a capacidade dele.
+        #
+        # O que a perna Intel acrescenta é que o macOS nunca fica TOTALMENTE
+        # não-medido quando o arm64 é morto à fome — e é uma segunda arquitectura
+        # a sério, que importa porque o `ring` (debaixo do rustls, no caminho
+        # `tcp://` com TLS mútuo) traz assembly por arquitectura. Os runners
+        # Intel são padrão e gratuitos em repositórios públicos, e têm mais
+        # recursos que os arm64 (4 vCPU / 14 GB contra 3 / 7).
+        #
+        # O arm64 FICA, e fica a barrar: é a máquina de quem mantém isto e é o
+        # Mac que a esmagadora maioria usa. Pô-lo em `continue-on-error` deixava
+        # um check vermelho ~43% das vezes por razões que não são código, e um
+        # check assim ensina-se a ignorar — que é pior do que não o ter.
+        #
+        # FIXADOS e não `-latest` porque a migração do `-latest` acontece ao
+        # longo de 1-2 meses: um alvo que se move por baixo de um portão não é um
+        # portão. Hoje `macos-latest` serve `macos-26-arm64` (imagem
+        # 20261123.0526, lida do log de um run que passou), por isso fixar em
+        # `macos-26` não muda o que já corria.
+        os: [ubuntu-latest, macos-26, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
