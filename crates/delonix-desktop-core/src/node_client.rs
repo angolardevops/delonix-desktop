@@ -1,26 +1,35 @@
-//! Cliente HTTP/JSON do contrato `delonix.node.v1` sobre **socket Unix**.
+//! Cliente HTTP/JSON do contrato `delonix.node.v1`, por **socket Unix** ou por
+//! **TCP com TLS mútuo**.
 //!
-//! Porquê HTTP/1.1 cru sobre `UnixStream` e não um stack async + hyper?
-//! Para a Fase 1 as leituras do contrato são respostas JSON pequenas e não
-//! fragmentadas; um cliente mínimo com `Connection: close` (lê até EOF) prova
-//! o contrato sem arrastar tokio/hyper/hyperlocal para o build. O endereço é
-//! sempre LOCAL (ADR-0010 do runtime: o contrato de nó é local; quem está à
-//! frente trata do remoto) — por isso não há TLS, só o filtro `SO_PEERCRED`
-//! do servidor contra o uid chamador. Quando o desktop precisar de streaming
-//! (`WatchEvents`, `Logs`), troca-se este transporte por hyper sem mexer no
-//! `NodeClient` público nem nos tipos de `model`.
+//! Porquê HTTP/1.1 cru e não um stack async + hyper? Para a Fase 1 as leituras
+//! do contrato são respostas JSON pequenas e não fragmentadas; um cliente
+//! mínimo com `Connection: close` (lê até EOF) prova o contrato sem arrastar
+//! tokio/hyper/hyperlocal para o build. Isso não mudou.
+//!
+//! O que mudou foi o motor, não este ficheiro. Quando isto foi escrito, o
+//! endereço era sempre LOCAL e estava certo dizê-lo: a ADR-0010 do runtime
+//! rejeitou explicitamente um contrato de nó remoto — *"the API stays local"*
+//! — e nomeou o que a reabriria. A **ADR-0096 (Accepted, 2026-11-19)** reabriu-a:
+//! o mesmo contrato passa a poder ser servido em `tcp://host:porta` exigindo
+//! **TLS mútuo**, com `delonix node enroll` a emitir o `client.crt`/`client.key`
+//! e a afixar o `node-ca.crt`. Texto simples em TCP nunca é servido: um listener
+//! TCP sem material TLS é recusado, fail-closed, do lado do nó.
+//!
+//! Por isso há aqui dois transportes e não um. O do socket Unix está **igual ao
+//! que estava** — mesmos bytes, mesmas dependências (nenhuma), mesma guarda
+//! `SO_PEERCRED` do lado do servidor. O de TCP vive atrás da feature `tls`,
+//! desligada por omissão, para que este crate continue a ser o que era para
+//! quem só fala com o nó local.
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
 use crate::error::{CoreError, Result};
 use crate::model::{
-    ApiRoot, Health, ListProviders, NodeInfo, Operation, Snapshot, SnapshotList, Vm, VmCreate,
-    VmList,
+    ApiRoot, Health, ListProviders, NodeInfo, Operation, SnapshotList, Vm, VmCreate, VmList,
 };
 
 /// O namespace de isolamento por defeito do contrato (empty = `default`). A
@@ -108,10 +117,88 @@ fn pod_resource(ns: &str, name: &str) -> String {
     format!("/v1/namespaces/{ns}/pods/{name}")
 }
 
-/// Um cliente do node-api ligado a um socket Unix concreto.
+/// Onde vive o material TLS deste cliente.
+///
+/// Caminhos, não bytes: o `client.key` nunca é lido para memória antes de ser
+/// preciso, e um `Debug` desta struct mostra caminhos e nunca uma chave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsMaterial {
+    /// A CA que assina o **nó** e que este cliente afixa — o `node-ca.crt` que
+    /// o `delonix node enroll` persiste. Não é a CA que valida clientes: essa é
+    /// do lado do servidor (`--tls-client-ca`), e trocá-las é o engano fácil.
+    pub ca: PathBuf,
+    /// O `client.crt` emitido ao operador.
+    pub cert: PathBuf,
+    /// O `client.key`, que nunca sai desta máquina.
+    pub key: PathBuf,
+}
+
+/// Como se chega ao nó.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Transport {
+    /// O socket Unix local, guardado por `SO_PEERCRED`. O que sempre houve.
+    Unix(PathBuf),
+    /// TCP com TLS mútuo (ADR-0096 do motor). Exige a feature `tls`; sem ela a
+    /// ligação é RECUSADA com essa razão, nunca tentada em texto simples.
+    Tcp {
+        host: String,
+        port: u16,
+        tls: TlsMaterial,
+    },
+}
+
+impl Transport {
+    /// Como isto se lê numa mensagem, sem nada de secreto lá dentro.
+    pub fn display(&self) -> String {
+        match self {
+            Transport::Unix(p) => format!("unix://{}", p.display()),
+            Transport::Tcp { host, port, .. } => format!("tcp://{host}:{port}"),
+        }
+    }
+}
+
+/// Lê um `DELONIX_NODE_API_ADDR` para um transporte.
+///
+/// Puro: o ambiente entra por `var`, para que os casos se possam exercer sem
+/// mexer no ambiente do processo de teste (que é global e partilhado por
+/// todos os testes a correr em paralelo).
+pub fn transport_from_addr(addr: &str, var: impl Fn(&str) -> Option<String>) -> Transport {
+    if let Some(rest) = addr.strip_prefix("tcp://") {
+        let (host, port) = match rest.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(0)),
+            None => (rest.to_string(), 0),
+        };
+        return Transport::Tcp {
+            host,
+            port,
+            tls: TlsMaterial {
+                ca: var("DELONIX_NODE_API_TLS_CA")
+                    .unwrap_or_else(|| "node-ca.crt".into())
+                    .into(),
+                cert: var("DELONIX_NODE_API_TLS_CERT")
+                    .unwrap_or_else(|| "client.crt".into())
+                    .into(),
+                key: var("DELONIX_NODE_API_TLS_KEY")
+                    .unwrap_or_else(|| "client.key".into())
+                    .into(),
+            },
+        };
+    }
+    Transport::Unix(addr.strip_prefix("unix://").unwrap_or(addr).into())
+}
+
+/// Um cliente do node-api ligado a um nó concreto.
 #[derive(Debug, Clone)]
 pub struct NodeClient {
-    socket: PathBuf,
+    transport: Transport,
+    /// Tempo-limite de leitura e escrita, posto por cada transporte ao ligar.
+    ///
+    /// Há uma combinação em que nenhum transporte existe — uma plataforma sem
+    /// sockets Unix e sem a feature `tls` — e aí este campo não chega a ser
+    /// lido. O `allow` é dessa combinação e só dela, para que o campo continue
+    /// a contar como morto em qualquer outra. Encontrado pela matriz de CI na
+    /// primeira vez que isto foi compilado em Windows.
+    #[cfg_attr(all(not(unix), not(feature = "tls")), allow(dead_code))]
     timeout: Duration,
 }
 
@@ -119,19 +206,36 @@ impl NodeClient {
     /// Liga ao socket dado (ex.: `$XDG_RUNTIME_DIR/delonix-node.sock` ou
     /// `/run/delonix-node.sock`).
     pub fn new(socket: impl Into<PathBuf>) -> Self {
+        Self::with_transport(Transport::Unix(socket.into()))
+    }
+
+    /// Liga ao nó dado, qualquer que seja o transporte.
+    pub fn with_transport(transport: Transport) -> Self {
         Self {
-            socket: socket.into(),
+            transport,
             timeout: Duration::from_secs(15),
         }
     }
 
-    /// O socket default: `$DELONIX_NODE_API_ADDR` (prefixo `unix://` opcional),
-    /// senão `$XDG_RUNTIME_DIR/delonix-node.sock` (rootless), senão
+    /// O nó por omissão, a partir do ambiente.
+    ///
+    /// `$DELONIX_NODE_API_ADDR` manda, e aceita duas formas:
+    ///   - `unix:///caminho` (ou um caminho nu) — como sempre;
+    ///   - `tcp://host:porta` — TLS mútuo, com o material em
+    ///     `$DELONIX_NODE_API_TLS_CA` / `_CERT` / `_KEY` (por omissão
+    ///     `node-ca.crt`, `client.crt`, `client.key` no directório actual, que
+    ///     são os nomes que o `delonix node enroll` escreve).
+    ///
+    /// Sem a variável: `$XDG_RUNTIME_DIR/delonix-node.sock`, senão
     /// `/run/delonix-node.sock`.
+    ///
+    /// Uma forma que não se reconheça **não** é tratada como caminho. Antes
+    /// disto, um `tcp://h:1` entrava por `unwrap_or(&addr)` e virava um ficheiro
+    /// com esse nome; o erro só aparecia como "sem ligação" a um socket
+    /// inexistente, que manda o leitor procurar no sítio errado.
     pub fn from_env() -> Self {
         if let Ok(addr) = std::env::var("DELONIX_NODE_API_ADDR") {
-            let path = addr.strip_prefix("unix://").unwrap_or(&addr);
-            return Self::new(path);
+            return Self::with_transport(transport_from_addr(&addr, |k| std::env::var(k).ok()));
         }
         if let Ok(run) = std::env::var("XDG_RUNTIME_DIR") {
             return Self::new(format!("{run}/delonix-node.sock"));
@@ -139,8 +243,21 @@ impl NodeClient {
         Self::new("/run/delonix-node.sock")
     }
 
-    pub fn socket(&self) -> &std::path::Path {
-        &self.socket
+    /// Como se chega a este nó.
+    pub fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
+    /// O socket Unix deste cliente, quando é por socket que ele fala.
+    ///
+    /// `Option` e não `&Path`: um cliente de TCP não tem socket nenhum, e
+    /// devolver um caminho inventado para ele seria uma mentira que o chamador
+    /// não tem como detectar.
+    pub fn socket(&self) -> Option<&Path> {
+        match &self.transport {
+            Transport::Unix(p) => Some(p),
+            Transport::Tcp { .. } => None,
+        }
     }
 
     /// GET de um caminho, devolvendo o corpo JSON cru.
@@ -468,6 +585,82 @@ impl NodeClient {
         self.post(&format!("/v1/stacks/{stack}:destroy"), &body)
     }
 
+    /// Abre o canal até ao nó, pelo transporte configurado.
+    ///
+    /// Devolve algo que se lê e escreve, e mais nada: daqui para baixo o HTTP
+    /// é idêntico nos dois casos, que é o que permite que o socket Unix não
+    /// mude um único byte.
+    fn connect(&self) -> Result<Box<dyn ReadWrite>> {
+        match &self.transport {
+            Transport::Unix(path) => self.connect_unix(path),
+            Transport::Tcp { host, port, tls } => self.connect_tcp(host, *port, tls),
+        }
+    }
+
+    #[cfg(unix)]
+    fn connect_unix(&self, path: &Path) -> Result<Box<dyn ReadWrite>> {
+        use std::os::unix::net::UnixStream;
+        let stream = UnixStream::connect(path).map_err(|e| CoreError::Connect {
+            socket: format!("unix://{}", path.display()),
+            source: e,
+        })?;
+        stream.set_read_timeout(Some(self.timeout)).ok();
+        stream.set_write_timeout(Some(self.timeout)).ok();
+        Ok(Box::new(stream))
+    }
+
+    /// O Windows não tem sockets Unix. "Ainda não há caminho por aqui", não
+    /// "é impossível": o caminho que existe para esta máquina é o `tcp://` com
+    /// TLS mútuo, e a mensagem di-lo em vez de deixar o leitor à procura.
+    #[cfg(not(unix))]
+    fn connect_unix(&self, path: &Path) -> Result<Box<dyn ReadWrite>> {
+        Err(CoreError::Connect {
+            socket: format!("unix://{}", path.display()),
+            source: std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "esta plataforma não tem sockets Unix — use DELONIX_NODE_API_ADDR=tcp://host:porta com TLS mútuo",
+            ),
+        })
+    }
+
+    #[cfg(feature = "tls")]
+    fn connect_tcp(&self, host: &str, port: u16, tls: &TlsMaterial) -> Result<Box<dyn ReadWrite>> {
+        let endpoint = format!("tcp://{host}:{port}");
+        let config = tls_config(tls, &endpoint)?;
+        let server = rustls_pki_types::ServerName::try_from(host.to_string()).map_err(|_| {
+            CoreError::Tls {
+                endpoint: endpoint.clone(),
+                detail: format!("{host} não é um nome válido para verificar o certificado do nó"),
+            }
+        })?;
+        let conn = rustls::ClientConnection::new(config, server).map_err(|e| CoreError::Tls {
+            endpoint: endpoint.clone(),
+            detail: e.to_string(),
+        })?;
+        let sock = std::net::TcpStream::connect((host, port)).map_err(|e| CoreError::Connect {
+            socket: endpoint.clone(),
+            source: e,
+        })?;
+        sock.set_read_timeout(Some(self.timeout)).ok();
+        sock.set_write_timeout(Some(self.timeout)).ok();
+        Ok(Box::new(rustls::StreamOwned::new(conn, sock)))
+    }
+
+    /// Sem a feature `tls`, um endereço TCP é RECUSADO e não tentado.
+    ///
+    /// Texto simples em TCP seria a conversa com o nó — a superfície de maior
+    /// privilégio que há — a passar na rede sem autenticação nenhuma. O nó
+    /// recusa-o do lado dele (ADR-0096, fail-closed); este cliente recusa-o do
+    /// lado de cá, para que a razão apareça aqui e não como um encerramento
+    /// seco da ligação.
+    #[cfg(not(feature = "tls"))]
+    fn connect_tcp(&self, host: &str, port: u16, _tls: &TlsMaterial) -> Result<Box<dyn ReadWrite>> {
+        Err(CoreError::Tls {
+            endpoint: format!("tcp://{host}:{port}"),
+            detail: "este build não traz a feature `tls`; um nó remoto exige TLS mútuo e texto simples nunca é tentado".into(),
+        })
+    }
+
     /// GET/DELETE sem corpo de pedido (compat com os leitores existentes).
     fn request(&self, method: &str, path: &str) -> Result<Vec<u8>> {
         self.send(method, path, None)
@@ -478,12 +671,7 @@ impl NodeClient {
     /// Devolve o corpo da resposta (bytes). Erros do servidor viram
     /// `CoreError::Http` com o problema RFC 9457 anexado quando presente.
     fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<Vec<u8>> {
-        let mut stream = UnixStream::connect(&self.socket).map_err(|e| CoreError::Connect {
-            socket: self.socket.display().to_string(),
-            source: e,
-        })?;
-        stream.set_read_timeout(Some(self.timeout)).ok();
-        stream.set_write_timeout(Some(self.timeout)).ok();
+        let mut stream = self.connect()?;
 
         let mut req = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\nConnection: close\r\n"
@@ -568,6 +756,71 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// Um canal: lê-se e escreve-se, e é só isso que o HTTP daqui precisa.
+pub trait ReadWrite: Read + Write {}
+impl<T: Read + Write> ReadWrite for T {}
+
+/// Constrói a configuração de cliente: afixa a CA do nó e apresenta o nosso par.
+///
+/// Fail-closed em cada passo. Um ficheiro em falta, vazio ou que não contenha
+/// um único certificado é um erro com o caminho lá dentro — nunca um
+/// `ClientConfig` sem âncoras, que aceitaria qualquer nó que atendesse.
+#[cfg(feature = "tls")]
+fn tls_config(tls: &TlsMaterial, endpoint: &str) -> Result<std::sync::Arc<rustls::ClientConfig>> {
+    use std::fs::File;
+    use std::io::BufReader;
+
+    let err = |detail: String| CoreError::Tls {
+        endpoint: endpoint.to_string(),
+        detail,
+    };
+    let open = |p: &Path| -> Result<BufReader<File>> {
+        File::open(p)
+            .map(BufReader::new)
+            .map_err(|e| err(format!("{}: {e}", p.display())))
+    };
+
+    let mut roots = rustls::RootCertStore::empty();
+    let mut added = 0usize;
+    for cert in rustls_pemfile::certs(&mut open(&tls.ca)?) {
+        let cert = cert.map_err(|e| err(format!("{}: {e}", tls.ca.display())))?;
+        roots
+            .add(cert)
+            .map_err(|e| err(format!("{}: {e}", tls.ca.display())))?;
+        added += 1;
+    }
+    if added == 0 {
+        return Err(err(format!(
+            "{} não tem nenhum certificado — sem CA afixada, qualquer nó que atendesse seria aceite",
+            tls.ca.display()
+        )));
+    }
+
+    let chain: std::result::Result<Vec<_>, _> =
+        rustls_pemfile::certs(&mut open(&tls.cert)?).collect();
+    let chain = chain.map_err(|e| err(format!("{}: {e}", tls.cert.display())))?;
+    if chain.is_empty() {
+        return Err(err(format!(
+            "{} não tem nenhum certificado de cliente",
+            tls.cert.display()
+        )));
+    }
+    let key = rustls_pemfile::private_key(&mut open(&tls.key)?)
+        .map_err(|e| err(format!("{}: {e}", tls.key.display())))?
+        .ok_or_else(|| {
+            err(format!(
+                "{} não tem nenhuma chave privada",
+                tls.key.display()
+            ))
+        })?;
+
+    rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_client_auth_cert(chain, key)
+        .map(std::sync::Arc::new)
+        .map_err(|e| err(e.to_string()))
+}
+
 #[cfg(test)]
 mod base64_tests {
     use super::base64_encode;
@@ -580,6 +833,170 @@ mod base64_tests {
         assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
         assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    /// O ambiente entra por aqui, para os casos não dependerem do ambiente
+    /// real do processo de teste (que é global e partilhado pelos testes a
+    /// correr em paralelo).
+    fn no_vars(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn um_caminho_nu_ou_com_unix_continua_a_ser_o_socket_de_sempre() {
+        assert_eq!(
+            transport_from_addr("/run/delonix-node.sock", no_vars),
+            Transport::Unix("/run/delonix-node.sock".into())
+        );
+        assert_eq!(
+            transport_from_addr("unix:///run/delonix-node.sock", no_vars),
+            Transport::Unix("/run/delonix-node.sock".into())
+        );
+    }
+
+    #[test]
+    fn um_endereco_tcp_nao_e_lido_como_caminho() {
+        // O defeito que isto fecha: `strip_prefix("unix://").unwrap_or(addr)`
+        // devolvia o endereço inteiro, e "tcp://no:9443" virava um FICHEIRO com
+        // esse nome. O erro saía como "sem ligação" a um socket inexistente,
+        // que manda procurar no sítio errado.
+        let t = transport_from_addr("tcp://no.exemplo:9443", no_vars);
+        assert_eq!(
+            t,
+            Transport::Tcp {
+                host: "no.exemplo".into(),
+                port: 9443,
+                tls: TlsMaterial {
+                    ca: "node-ca.crt".into(),
+                    cert: "client.crt".into(),
+                    key: "client.key".into(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn o_material_tls_vem_do_ambiente_quando_dado() {
+        let t = transport_from_addr("tcp://no:9443", |k| match k {
+            "DELONIX_NODE_API_TLS_CA" => Some("/etc/dlx/node-ca.crt".into()),
+            "DELONIX_NODE_API_TLS_CERT" => Some("/etc/dlx/client.crt".into()),
+            "DELONIX_NODE_API_TLS_KEY" => Some("/etc/dlx/client.key".into()),
+            _ => None,
+        });
+        match t {
+            Transport::Tcp { tls, .. } => {
+                assert_eq!(tls.ca, PathBuf::from("/etc/dlx/node-ca.crt"));
+                assert_eq!(tls.cert, PathBuf::from("/etc/dlx/client.crt"));
+                assert_eq!(tls.key, PathBuf::from("/etc/dlx/client.key"));
+            }
+            other => panic!("esperava TCP, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn um_ipv6_com_porta_parte_na_ultima_dois_pontos() {
+        match transport_from_addr("tcp://[::1]:9443", no_vars) {
+            Transport::Tcp { host, port, .. } => {
+                assert_eq!(host, "[::1]");
+                assert_eq!(port, 9443);
+            }
+            other => panic!("esperava TCP, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn o_socket_de_um_cliente_tcp_e_none_e_nao_um_caminho_inventado() {
+        let c = NodeClient::with_transport(transport_from_addr("tcp://no:9443", no_vars));
+        assert!(c.socket().is_none());
+        assert_eq!(c.transport().display(), "tcp://no:9443");
+
+        let u = NodeClient::new("/run/delonix-node.sock");
+        assert_eq!(u.socket(), Some(Path::new("/run/delonix-node.sock")));
+        assert_eq!(u.transport().display(), "unix:///run/delonix-node.sock");
+    }
+
+    /// Sem a feature, um nó remoto é RECUSADO — nunca tentado em texto simples.
+    #[test]
+    #[cfg(not(feature = "tls"))]
+    fn sem_a_feature_tls_um_no_remoto_e_recusado_com_a_razao() {
+        let c = NodeClient::with_transport(transport_from_addr("tcp://no:9443", no_vars));
+        let e = c.get_raw("/v1").expect_err("tinha de recusar");
+        match e {
+            CoreError::Tls { endpoint, detail } => {
+                assert_eq!(endpoint, "tcp://no:9443");
+                assert!(
+                    detail.contains("tls"),
+                    "a razão tem de nomear a feature: {detail}"
+                );
+            }
+            other => panic!("esperava Tls, veio {other}"),
+        }
+    }
+
+    /// Com a feature, um material que não existe falha a dizer QUAL ficheiro,
+    /// antes de qualquer pacote sair para a rede.
+    #[test]
+    #[cfg(feature = "tls")]
+    fn material_tls_em_falta_falha_fechado_e_nomeia_o_ficheiro() {
+        let c = NodeClient::with_transport(Transport::Tcp {
+            host: "no".into(),
+            port: 9443,
+            tls: TlsMaterial {
+                ca: "/nao/existe/node-ca.crt".into(),
+                cert: "/nao/existe/client.crt".into(),
+                key: "/nao/existe/client.key".into(),
+            },
+        });
+        let e = c.get_raw("/v1").expect_err("tinha de recusar");
+        match e {
+            CoreError::Tls { detail, .. } => {
+                assert!(
+                    detail.contains("node-ca.crt"),
+                    "tem de nomear o ficheiro: {detail}"
+                )
+            }
+            other => panic!("esperava Tls, veio {other}"),
+        }
+    }
+
+    /// Uma CA vazia não dá um cliente sem âncoras — dá um erro.
+    #[test]
+    #[cfg(feature = "tls")]
+    fn uma_ca_sem_certificados_e_recusada_em_vez_de_aceitar_qualquer_no() {
+        let dir = std::env::temp_dir().join(format!("dlx-tls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = dir.join("node-ca.crt");
+        std::fs::write(&ca, b"# nada aqui\n").unwrap();
+        let c = NodeClient::with_transport(Transport::Tcp {
+            host: "no".into(),
+            port: 9443,
+            tls: TlsMaterial {
+                ca: ca.clone(),
+                cert: ca.clone(),
+                key: ca.clone(),
+            },
+        });
+        // A limpeza vem ANTES de qualquer asserção: um `expect` que rebente
+        // depois dela deixaria a pasta em /tmp para sempre.
+        let r = c.get_raw("/v1");
+        std::fs::remove_dir_all(&dir).ok();
+        match r.expect_err("tinha de recusar") {
+            // A frase tem de ser a DESTA falha. A primeira versão deste teste
+            // procurava "não tem nenhum certificado", que também casa com o
+            // erro seguinte ("...de cliente") — e por isso passava com a
+            // protecção removida. Um teste que passa sem o que guarda não é um
+            // teste.
+            CoreError::Tls { detail, .. } => assert!(
+                detail.contains("sem CA afixada"),
+                "a razão tem de ser a CA vazia: {detail}"
+            ),
+            other => panic!("esperava Tls, veio {other}"),
+        }
     }
 }
 

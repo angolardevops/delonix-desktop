@@ -5,46 +5,95 @@
 //! síncrono — perfeito para as leituras unárias e o lifecycle (resposta JSON
 //! curta, `Connection: close`). O streaming (logs ao vivo, exec bidirecional)
 //! precisa de HTTP/2 multiplexado: é isso que o tonic dá. O endereço é o MESMO
-//! socket (resolvido pelo core, `NodeClient::from_env().socket()`), por isso não
-//! há TLS — só o `SO_PEERCRED` do servidor contra o uid chamador (ADR-0010).
+//! que o core resolve (`NodeClient::from_env().transport()`), para que o gRPC e
+//! o REST falem sempre com o mesmo nó — incluindo quando esse nó é remoto.
+//!
+//! Dois transportes, como no core: socket Unix (com o `SO_PEERCRED` do servidor
+//! contra o uid chamador) ou `tcp://` com **TLS mútuo** (ADR-0096 do motor,
+//! Accepted em 2026-11-19 — posterior à ADR-0010 que este ficheiro citava, e
+//! que a reabriu). Texto simples em TCP não é oferecido aqui nem servido lá.
 
-use std::path::PathBuf;
-
-use tokio::net::UnixStream;
+use delonix_desktop_core::Transport;
 
 /// Cliente gRPC gerado do subconjunto de `delonix.node.v1` (ver `proto/`).
 pub mod pb {
     tonic::include_proto!("delonix.node.v1");
 }
 
-/// O socket do node-api, pela MESMA resolução do core (`NodeClient::from_env`:
-/// `$DELONIX_NODE_API_ADDR` → `$XDG_RUNTIME_DIR/delonix-node.sock` →
-/// `/run/delonix-node.sock`). Assim o gRPC e o REST falam sempre com o mesmo nó.
-fn socket_path() -> PathBuf {
+/// O nó, pela MESMA resolução do core (`NodeClient::from_env`), para que o
+/// gRPC e o REST nunca falem com nós diferentes.
+fn node_transport() -> Transport {
     delonix_desktop_core::NodeClient::from_env()
-        .socket()
-        .to_path_buf()
+        .transport()
+        .clone()
 }
 
-/// Abre um canal gRPC (tonic) sobre o socket Unix do node-api. O URI é só um
-/// placeholder — o conector ignora-o e liga sempre ao socket local.
+/// Abre um canal gRPC (tonic) até ao nó, pelo transporte configurado.
 async fn grpc_channel() -> Result<tonic::transport::Channel, String> {
+    match node_transport() {
+        Transport::Unix(path) => grpc_over_unix(path).await,
+        Transport::Tcp { host, port, tls } => grpc_over_tls(&host, port, &tls).await,
+    }
+}
+
+/// Socket Unix. O URI é só um placeholder — o conector ignora-o e liga sempre
+/// ao socket local.
+#[cfg(unix)]
+async fn grpc_over_unix(path: std::path::PathBuf) -> Result<tonic::transport::Channel, String> {
     use hyper_util::rt::TokioIo;
+    use tokio::net::UnixStream;
     use tonic::transport::{Endpoint, Uri};
     use tower::service_fn;
 
-    let sock = socket_path();
     Endpoint::try_from("http://localhost")
         .map_err(|e| e.to_string())?
         .connect_with_connector(service_fn(move |_: Uri| {
-            let sock = sock.clone();
+            let path = path.clone();
             async move {
-                let s = UnixStream::connect(sock).await?;
+                let s = UnixStream::connect(path).await?;
                 Ok::<_, std::io::Error>(TokioIo::new(s))
             }
         }))
         .await
         .map_err(|e| format!("não liga ao node-api (gRPC): {e}"))
+}
+
+/// O Windows não tem sockets Unix: o caminho que existe para ele é o `tcp://`,
+/// e a mensagem di-lo em vez de deixar quem lê à procura de um socket.
+#[cfg(not(unix))]
+async fn grpc_over_unix(path: std::path::PathBuf) -> Result<tonic::transport::Channel, String> {
+    Err(format!(
+        "esta plataforma não tem sockets Unix ({}) — use DELONIX_NODE_API_ADDR=tcp://host:porta com TLS mútuo",
+        path.display()
+    ))
+}
+
+/// TCP com TLS mútuo: afixa a CA do nó e apresenta o nosso par.
+///
+/// Fail-closed em cada ficheiro, e a mensagem nomeia QUAL — um erro de TLS que
+/// não diz qual dos três ficheiros falhou manda testar os três.
+async fn grpc_over_tls(
+    host: &str,
+    port: u16,
+    tls: &delonix_desktop_core::TlsMaterial,
+) -> Result<tonic::transport::Channel, String> {
+    use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
+
+    let read = |p: &std::path::Path| {
+        std::fs::read(p).map_err(|e| format!("TLS: {}: {e}", p.display()))
+    };
+    let conf = ClientTlsConfig::new()
+        .domain_name(host.to_string())
+        .ca_certificate(Certificate::from_pem(read(&tls.ca)?))
+        .identity(Identity::from_pem(read(&tls.cert)?, read(&tls.key)?));
+
+    Endpoint::from_shared(format!("https://{host}:{port}"))
+        .map_err(|e| e.to_string())?
+        .tls_config(conf)
+        .map_err(|e| format!("TLS com tcp://{host}:{port}: {e}"))?
+        .connect()
+        .await
+        .map_err(|e| format!("não liga ao node-api em tcp://{host}:{port} (gRPC): {e}"))
 }
 
 /// Um cliente do ContainerService ligado ao socket local.
