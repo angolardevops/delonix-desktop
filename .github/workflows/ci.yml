@@ -85,3 +85,42 @@ jobs:
 
       - name: Build web
         run: npm run build:web
+
+  # O PORTÃO. A protecção do `develop` exigia o contexto `Rust (build + test)`,
+  # o nome que o job tinha quando era de uma plataforma só. Ao ganhar a matriz,
+  # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
+  # e o nome nu deixou de ser produzido por alguém — ou seja, todo o PR para o
+  # `develop` ficou preso num check que não pode chegar. Medido, não deduzido.
+  #
+  # A correcção não é alargar a lista de contextos exigidos: volta a quebrar na
+  # próxima vez que a matriz mudar, e quebra em silêncio. É UM contexto estável
+  # (`CI`) que agrega as pernas, e que a protecção do ramo pode exigir para
+  # sempre sem saber quantas plataformas existem.
+  #
+  # O `if: always()` não é decoração, é o que faz o portão valer algo: sem ele,
+  # um `needs:` cuja dependência falha deixa este job SKIPPED — e o GitHub conta
+  # um check exigido `skipped` como satisfeito. Um portão que desaparece quando
+  # há o que barrar é pior do que nenhum, porque lê-se verde.
+  gate:
+    name: CI
+    needs: [rust, web]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      RUST: ${{ needs.rust.result }}
+      WEB: ${{ needs.web.result }}
+    steps:
+      # Imprime as DUAS pernas antes de decidir: um portão que só diz "falhou"
+      # manda procurar. Num job de matriz, `needs.<job>.result` é o agregado —
+      # `success` só quando todas as pernas passaram, e `cancelled` conta como
+      # não-passou, que é o que queremos (um run cancelado não é um run verde).
+      - name: Exigir que todas as pernas tenham passado
+        run: |
+          falhou=0
+          for perna in "rust=$RUST" "web=$WEB"; do
+            nome=${perna%%=*}
+            resultado=${perna#*=}
+            printf '%-5s %s\n' "$nome" "$resultado"
+            [ "$resultado" = success ] || falhou=1
+          done
+          exit $falhou
