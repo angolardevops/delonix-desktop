@@ -369,7 +369,8 @@ impl NodeClient {
     //
     // Uma mutação não devolve o recurso mudado — devolve uma `Operation`, e o
     // trabalho acontece DEPOIS. Sem uma leitura da operação, quem chama fica
-    // sem saber se acabou, e um `Operation` com `state: "RUNNING"` lido como
+    // sem saber se acabou, e um `Operation` com
+    // `state: "OPERATION_STATE_RUNNING"` lido como
     // "feito" é a forma mais silenciosa de errar isto.
     //
     // Só `GetOperation`: o `ListOperations` precisaria do nome do envelope da

@@ -197,11 +197,11 @@ fn uma_mutacao_e_a_sua_operacao_tambem_atravessam_o_tls() {
     let c = &lab.cliente;
 
     let op = c.vm_stop("web").expect("POST :stop por TLS");
-    assert_eq!(op.state, "RUNNING");
-    assert_eq!(op.target, "web");
+    assert_eq!(op.state, "OPERATION_STATE_RUNNING");
+    assert_eq!(op.target, "VirtualMachine/default/web");
 
     let fim = c.operation(&op.id).expect("GET da operação por TLS");
-    assert_eq!(fim.state, "SUCCEEDED");
+    assert_eq!(fim.state, "OPERATION_STATE_SUCCEEDED");
     assert_eq!(
         c.vm("web").expect("depois").status.phase,
         "VIRTUAL_MACHINE_PHASE_STOPPED"
