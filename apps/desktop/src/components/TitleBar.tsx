@@ -3,6 +3,7 @@ import { isTauri } from "../lib/client";
 import { cmd } from "../lib/cli";
 import { useResource } from "../lib/hooks";
 import { aboutDialog, copyText, platformName } from "../lib/native";
+import { MENU_EVENT, menuHandlers } from "../lib/menu";
 import { useApp } from "../app/context";
 import { Icon, Logo } from "./Icon";
 import { Popover } from "./Popover";
@@ -197,6 +198,36 @@ export function TitleBar() {
     );
   };
 
+  // Num Mac o menu vive na barra do SISTEMA (ver src-tauri/src/menu.rs) e o
+  // Rust emite o id do item escolhido. Aqui ligam-se os tratadores — o mapa
+  // está em lib/menu.ts porque é lá que um teste o compara com os ids que o
+  // Rust declara, e sem essa comparação um item novo no menu nativo não fazia
+  // nada, sem erro nem aviso.
+  useEffect(() => {
+    if (!mac) return;
+    let parar: (() => void) | undefined;
+    let vivo = true;
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const tratadores = menuHandlers({
+          go, openDock, openPalette,
+          about: () => void about(),
+          copyDocs,
+          reload: () => window.location.reload(),
+        });
+        const un = await listen<string>(MENU_EVENT, (e) => tratadores[e.payload]?.());
+        // Se o efeito já foi limpo enquanto isto esperava, desliga já.
+        if (vivo) parar = un; else un();
+      } catch {
+        // Sem o evento, o menu nativo fica decorativo — mas a app continua a
+        // funcionar pela barra lateral e pelo Ctrl K.
+      }
+    })();
+    return () => { vivo = false; parar?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mac]);
+
   const menus: { label: string; items: MenuItem[] }[] = [
     { label: "Ficheiro", items: [
       { label: "Novo workload", onClick: () => go({ name: "create" }), shortcut: "Ctrl N" },
@@ -264,11 +295,16 @@ export function TitleBar() {
         <ContextPicker />
         <NamespacePicker />
       </div>
-      <div role="menubar" aria-label="Menu da aplicação" style={{ display: "flex" }}>
-        {menus.map((m) => (
-          <Menu key={m.label} label={m.label} items={m.items} />
-        ))}
-      </div>
+      {/* Num Mac este menu NÃO se desenha: está na barra do sistema, em
+          nativo. Desenhar os dois era o que a app fazia — dois menus, em duas
+          línguas. Nas outras plataformas fica como sempre esteve. */}
+      {!mac && (
+        <div role="menubar" aria-label="Menu da aplicação" style={{ display: "flex" }}>
+          {menus.map((m) => (
+            <Menu key={m.label} label={m.label} items={m.items} />
+          ))}
+        </div>
+      )}
       <button className="search" type="button" onClick={openPalette}>
         <Icon name="search" size={14} />
         Pesquisar workloads, imagens ou comandos
