@@ -193,6 +193,29 @@ jobs:
       - name: Testar a regra do portão
         run: sh .github/scripts/ci-gate-test.sh
 
+  # Os labels fixados ainda existem?
+  #
+  # Fixar um label compra um alvo que não se move e cria uma obrigação: um dia a
+  # imagem é retirada. E o sintoma disso é o pior possível para diagnosticar,
+  # porque é IGUAL a outro que este repositório já mediu — o job fica em fila e
+  # morre aos ~15 minutos com zero passos, exactamente como a falta de
+  # capacidade de macOS arm64 (4 de 8 tentativas). Sem este job, quem apanhasse
+  # isso procurava escassez durante uma tarde.
+  #
+  # `runs-on: ubuntu-latest`, que FLUTUA, e isso é de desenho: um verificador
+  # fixado no label que desapareceu ficava na mesma fila que está a denunciar.
+  labels:
+    name: Labels fixados
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: O teste do verificador
+        run: sh .github/scripts/ci-labels-test.sh
+
+      - name: Os labels fixados ainda são publicados
+        run: sh .github/scripts/ci-labels.sh
+
   # O PORTÃO. A protecção do `develop` exigia o contexto `Rust (build + test)`,
   # o nome que o job tinha quando era de uma plataforma só. Ao ganhar a matriz,
   # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
@@ -220,7 +243,7 @@ jobs:
   # se testa, e este portão é a única coisa que a protecção do ramo exige.
   gate:
     name: CI
-    needs: [rust, web, gate_test]
+    needs: [rust, web, gate_test, labels]
     if: always()
     runs-on: ubuntu-latest
     env:
