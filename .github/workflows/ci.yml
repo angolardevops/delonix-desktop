@@ -92,6 +92,22 @@ jobs:
       - name: Testes
         run: cargo test --workspace --locked
 
+      # O caminho TCP+mTLS vive atrás da feature `tls`, e NENHUM dos passos de
+      # cima o compila: `--all-targets` escolhe targets, não features. Medido
+      # neste ramo, não deduzido: `cargo test -p delonix-desktop-core` dá 16
+      # testes e `--features tls` dá 32 — metade não corria em lado nenhum, e a
+      # metade que faltava era a do ÚNICO transporte que um utilizador de
+      # Windows tem para um nó.
+      #
+      # Os passos de cima FICAM, e não são redundantes: o build por omissão é o
+      # que qualquer pessoa recebe, e `--all-features` nunca o exercita. São as
+      # duas configurações que existem, e as duas têm de passar.
+      - name: Lint com todas as features
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+
+      - name: Testes com todas as features
+        run: cargo test --workspace --all-features --locked
+
   web:
     name: Web (typecheck + build)
     runs-on: ubuntu-latest

@@ -36,25 +36,44 @@
 //! para gerar as respostas, um teste contra isto provava que o cliente concorda
 //! consigo próprio.
 
-#![cfg(unix)]
+//! **O HTTP não está preso a um transporte**, e isso é o que permite medir
+//! conformidade no Windows. O `cfg(unix)` estava na RAIZ deste crate — desde
+//! que o falso só servia um socket Unix — e com ele o crate inteiro deixava de
+//! existir no Windows, que é precisamente a plataforma onde o `tcp://` com TLS
+//! mútuo é o ÚNICO caminho para um nó. Agora só as partes do socket Unix o
+//! carregam; o `serve_one` e o `state` são portáveis, e o listener TCP+TLS
+//! entra com a feature `tls`.
 
 mod state;
 
+#[cfg(feature = "tls")]
+mod tls;
+
 pub use state::{Reply, State};
 
+#[cfg(feature = "tls")]
+pub use tls::{serve_tls, TlsRunning};
+
 use std::io::{BufRead, BufReader, Read, Write};
+
+/// Um nó falso a correr num socket Unix. Pára e limpa o socket quando é largado.
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::sync::Arc;
 
-/// Um nó falso a correr. Pára e limpa o socket quando é largado.
+#[cfg(unix)]
 pub struct Running {
     socket: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(unix)]
 impl Running {
     /// O caminho do socket, para dar ao `NodeClient`.
     pub fn socket(&self) -> &Path {
@@ -62,6 +81,7 @@ impl Running {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -79,6 +99,7 @@ impl Drop for Running {
 /// O caminho vai para `/tmp` e não para o `TMPDIR`: o `sun_path` de um socket
 /// Unix tem 104 bytes, e o directório temporário de uma sessão já costuma
 /// passar isso sozinho.
+#[cfg(unix)]
 pub fn serve() -> std::io::Result<Running> {
     let socket = socket_dir().join(format!(
         "dlx-fake-{}-{}.sock",
@@ -89,6 +110,7 @@ pub fn serve() -> std::io::Result<Running> {
 }
 
 /// Põe o falso a servir num caminho concreto.
+#[cfg(unix)]
 pub fn serve_at(socket: PathBuf) -> std::io::Result<Running> {
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
@@ -103,7 +125,9 @@ pub fn serve_at(socket: PathBuf) -> std::io::Result<Running> {
                 break;
             }
             if let Ok(mut s) = conn {
-                let _ = handle(&mut s, &mut state);
+                let _ = serve_one(&mut s, &mut state);
+                // O cliente lê até EOF: sem isto fica à espera.
+                let _ = s.shutdown(std::net::Shutdown::Write);
             }
         }
     });
@@ -119,10 +143,12 @@ pub fn serve_at(socket: PathBuf) -> std::io::Result<Running> {
 /// `/tmp` e não o `TMPDIR`: o `sun_path` de um socket Unix tem 104 bytes neste
 /// sistema, e o directório temporário de uma sessão passa isso sozinho com
 /// facilidade — o `bind` falha com "invalid argument", que não diz porquê.
+#[cfg(unix)]
 fn socket_dir() -> PathBuf {
     PathBuf::from("/tmp")
 }
 
+#[cfg(unix)]
 fn next_id() -> u64 {
     use std::sync::atomic::AtomicU64;
     static N: AtomicU64 = AtomicU64::new(0);
@@ -131,31 +157,41 @@ fn next_id() -> u64 {
 
 /// Lê um pedido e escreve a resposta. Uma por ligação (`Connection: close`),
 /// que é exactamente o que o cliente faz.
-fn handle(stream: &mut UnixStream, state: &mut State) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_string();
-    let path = parts.next().unwrap_or("").to_string();
+///
+/// Genérico no canal de propósito: o mesmo HTTP serve o socket Unix e o
+/// TCP+TLS, e duas cópias deste diálogo seriam duas cópias a divergir. Quem
+/// FECHA o lado de escrita é o transporte, porque cada um fecha à sua maneira
+/// — e fechar é obrigatório: o cliente lê até EOF.
+pub fn serve_one(stream: &mut (impl Read + Write), state: &mut State) -> std::io::Result<()> {
+    let (method, path) = {
+        // O leitor empresta o canal, por isso vive num bloco: escrever a
+        // resposta precisa dele outra vez.
+        let mut reader = BufReader::new(&mut *stream);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let path = parts.next().unwrap_or("").to_string();
 
-    // Cabeçalhos, até à linha em branco. O corpo é lido e deitado fora: o que
-    // este falso responde não depende dele, mas tem de o CONSUMIR, senão o
-    // cliente fica a escrever para um buffer que ninguém esvazia.
-    let mut len = 0usize;
-    loop {
-        let mut h = String::new();
-        if reader.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
-            break;
+        // Cabeçalhos, até à linha em branco. O corpo é lido e deitado fora: o
+        // que este falso responde não depende dele, mas tem de o CONSUMIR,
+        // senão o cliente fica a escrever para um buffer que ninguém esvazia.
+        let mut len = 0usize;
+        loop {
+            let mut h = String::new();
+            if reader.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
+                break;
+            }
+            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap_or(0);
+            }
         }
-        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
+        if len > 0 {
+            let mut body = vec![0u8; len];
+            reader.read_exact(&mut body)?;
         }
-    }
-    if len > 0 {
-        let mut body = vec![0u8; len];
-        reader.read_exact(&mut body)?;
-    }
+        (method, path)
+    };
 
     let Reply {
         status,
@@ -184,6 +220,5 @@ fn handle(stream: &mut UnixStream, state: &mut State) -> std::io::Result<()> {
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{sitio}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
-    stream.flush()?;
-    stream.shutdown(std::net::Shutdown::Write)
+    stream.flush()
 }

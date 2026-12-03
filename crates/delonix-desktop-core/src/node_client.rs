@@ -693,6 +693,28 @@ impl NodeClient {
         self.send(method, path, None)
     }
 
+    /// Classifica um erro do canal.
+    ///
+    /// Um `io::Error` que traz um erro do **rustls** por dentro não é um erro
+    /// de I/O qualquer: é o TLS a recusar, e o handshake acontece na primeira
+    /// escrita, por isso é aqui que ele aparece. Medido, antes disto existir:
+    /// uma CA errada dava `io: invalid peer certificate: UnknownIssuer` — a
+    /// razão estava lá e o SUJEITO não, porque a variante `Io` não carrega o
+    /// endereço. Numa UI com mais de um nó configurado, isso é um erro que não
+    /// diz contra quem.
+    fn erro_de_canal(&self, e: std::io::Error) -> CoreError {
+        #[cfg(feature = "tls")]
+        if let Some(interno) = e.get_ref() {
+            if let Some(tls) = interno.downcast_ref::<rustls::Error>() {
+                return CoreError::Tls {
+                    endpoint: self.transport.display(),
+                    detail: tls.to_string(),
+                };
+            }
+        }
+        CoreError::Io(e)
+    }
+
     /// HTTP/1.1 mínimo sobre o socket, `Connection: close`. Com `body`, anexa
     /// `Content-Type: application/json` + `Content-Length` e escreve o corpo.
     /// Devolve o corpo da resposta (bytes). Erros do servidor viram
@@ -710,13 +732,17 @@ impl NodeClient {
             ));
         }
         req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).map_err(CoreError::Io)?;
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| self.erro_de_canal(e))?;
         if let Some(b) = body {
-            stream.write_all(b).map_err(CoreError::Io)?;
+            stream.write_all(b).map_err(|e| self.erro_de_canal(e))?;
         }
 
         let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).map_err(CoreError::Io)?;
+        stream
+            .read_to_end(&mut raw)
+            .map_err(|e| self.erro_de_canal(e))?;
 
         let (status, body) = split_http(&raw)?;
         if !(200..300).contains(&status) {
