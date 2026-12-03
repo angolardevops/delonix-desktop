@@ -158,8 +158,15 @@ qualquer outro sítio, continue a ser apanhado.
 
 | | |
 |---|---|
-| local (toolchain activa) | `clippy 0.1.96`, 2026-05-25 |
-| runner (`@stable`) | `clippy 0.1.100`, 2026-11-25 |
+| local (toolchain activa) | `rustc 1.96.0 (ac68faa20 2026-05-25)` |
+| runner (`@stable`) | `rustc 1.100.1 (20ddd0171 2026-11-25)` |
+| canal stable publicado | `1.100.1 (20ddd0171 2026-11-25)` |
+
+As duas últimas linhas foram LIDAS, não inferidas: a do runner do log do passo
+`Instalar toolchain Rust estável` do job que falhou, e a do canal do
+`static.rust-lang.org/dist/channel-rust-stable.toml`. A primeira versão desta
+tabela dizia «runner: clippy 0.1.100» por dedução a partir da reprodução local —
+certo, como se veio a medir, e ainda assim uma dedução escrita como medida.
 
 Reproduzido na hora com a 1.100.1 que já estava instalada aqui: rc=101, os
 mesmos quatro erros. O `result_large_err` ficou mais severo entre as duas, e a
@@ -169,8 +176,13 @@ Duas lições, e a segunda é a que fica:
 
 1. **`-D warnings` sobre uma toolchain que se move não é um portão** — é
    palavra por palavra o argumento que o `ci.yml` já tem escrito para os labels
-   dos runners, nunca aplicado à toolchain. Tem issue, com o custo das duas
-   respostas.
+   dos runners, nunca aplicado à toolchain. **Decidido no mesmo dia**: fica
+   fixada em `1.100.1` (que é, medido, exactamente o que o runner instalava), e
+   a obrigação que isso compra passa a ser vigiada pelo job `toolchain`, que
+   avisa quando sai uma stable nova e barra a incoerência — dois workflows com
+   versões diferentes, um que instala sem fixar, ou uma versão que o canal não
+   publica. O `release.yml` é fixado na MESMA versão: um portão que mede com um
+   compilador e um release que publica com outro é a deriva mais cara que há.
 2. **Um portão corrido localmente noutra toolchain não é o portão do CI.** Os
    números do §1 deste relatório foram medidos na 1.96; os do rodapé foram
    remedidos na 1.100.1, que é o que o CI tem. Enquanto a `stable` for o alvo,

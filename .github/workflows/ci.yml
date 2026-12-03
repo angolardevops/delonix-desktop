@@ -85,9 +85,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Instalar toolchain Rust estável
+      # A toolchain está FIXADA, e a razão foi medida a 2026-12-03: com
+      # `@stable`, o `-D warnings` destes jobs media com o compilador do dia.
+      # O job `desktop` ficou vermelho na primeira corrida a sério por quatro
+      # lints que a 1.100 passou a marcar em código que o `tonic-build` gera, e
+      # o mesmo comando passava na 1.96 de quem o escreveu. É o mesmo argumento
+      # que já está escrito aqui para os labels dos runners — «um alvo que se
+      # move por baixo de um portão não é um portão» — nunca aplicado a isto.
+      #
+      # O ref da acção continua a ser `@stable`: é o ramo da ACÇÃO, não o
+      # compilador. Quem escolhe o compilador é a entrada `toolchain:`, e o
+      # ramo `stable` aceita-a (`required: false`, `default: stable`). O ref
+      # `@1.100.1` NÃO existe nessa acção — verificado, dá 404; ela publica
+      # `1.100` e `1.100.0` e não a patch. Fixar o ref seria fixar o alvo
+      # errado e falhar a resolver a acção.
+      #
+      # A obrigação que isto compra — um dia sai uma stable mais nova — é
+      # vigiada pelo job `toolchain`, que AVISA sem barrar. Fixar sem vigiar é
+      # dívida silenciosa; é o que o `ci-labels.sh` já faz para os labels.
+      - name: Instalar toolchain Rust (fixada)
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       # O `--locked` dos passos de baixo não vale nada sozinho, e isto é
@@ -220,9 +239,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Instalar toolchain Rust estável
+      # Fixada, pela mesma razão do job `rust` — e foi ESTE job que a mediu.
+      - name: Instalar toolchain Rust (fixada)
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           components: clippy
 
       # O `tonic-build` (build-dependency desta app, para o gRPC dos streams)
@@ -313,6 +334,36 @@ jobs:
       - name: Os labels fixados ainda são publicados
         run: sh .github/scripts/ci-labels.sh
 
+  # A toolchain fixada ainda é a stable, e os workflows concordam?
+  #
+  # É o irmão do job `labels`, e nasceu da mesma lição: fixar compra um alvo que
+  # não se move e cria uma obrigação. Para os labels a obrigação é um bump
+  # quando a imagem é retirada; aqui é um bump quando sai uma stable nova. A
+  # diferença é o que acontece se ninguém a cumprir — um label retirado deixa o
+  # job em fila a morrer aos ~15 minutos, uma toolchain velha apenas envelhece
+  # em silêncio, e é por isso que esta precisa de alguém a dizê-lo em voz alta.
+  #
+  # **Avisa, não barra.** Uma stable nova não é um defeito do PR que a apanha, e
+  # um check vermelho por uma razão que não é do PR ensina-se a ignorar — é o
+  # argumento que já está escrito acima para o `continue-on-error` do macOS. O
+  # que BARRA é a incoerência: dois workflows com versões diferentes, um
+  # workflow que instala sem fixar, ou uma versão que o canal não publica.
+  #
+  # Vigia o `release.yml` também, e isso é o ponto: um portão que mede com um
+  # compilador e um release que publica com outro é a deriva mais cara que há,
+  # porque só aparece no dia em que se corta uma versão.
+  toolchain:
+    name: Toolchain fixada
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: O teste do verificador
+        run: sh .github/scripts/ci-toolchain-test.sh
+
+      - name: A toolchain fixada é a stable, e os workflows concordam
+        run: sh .github/scripts/ci-toolchain.sh
+
   # O PORTÃO. A protecção do `develop` exigia o contexto `Rust (build + test)`,
   # o nome que o job tinha quando era de uma plataforma só. Ao ganhar a matriz,
   # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
@@ -340,7 +391,7 @@ jobs:
   # se testa, e este portão é a única coisa que a protecção do ramo exige.
   gate:
     name: CI
-    needs: [rust, web, desktop, gate_test, labels]
+    needs: [rust, web, desktop, gate_test, labels, toolchain]
     if: always()
     runs-on: ubuntu-latest
     env:
