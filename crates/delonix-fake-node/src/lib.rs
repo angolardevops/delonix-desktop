@@ -1,5 +1,5 @@
 //! Um nó falso de conformidade: serve `delonix.node.v1` em HTTP/JSON sobre um
-//! socket Unix, com respostas enlatadas.
+//! socket Unix, **com estado**.
 //!
 //! **Para que serve, e o que é que isto prova que mais nada prova.** Os testes
 //! do `NodeClient` cobrem hoje a construção das rotas (concatenar strings) e a
@@ -8,6 +8,15 @@
 //! resposta, o estado não-2xx a virar `CoreError::Http` com o problema RFC 9457
 //! anexado, uma resposta truncada a virar `CoreError::Protocol`. Contra este
 //! falso, é o cliente REAL que corre, sobre um socket REAL.
+//!
+//! **O estado é o que permite medir COMPORTAMENTO e não só o fio.** Enquanto as
+//! respostas eram enlatadas, uma paragem devolvia sempre a mesma operação e a
+//! VM continuava a correr: dava para provar que o cliente lê um 404 ou uma
+//! resposta truncada, e não dava para provar nada sobre uma mutação. Agora uma
+//! paragem cria uma operação, a operação assenta, e só então a fase muda — que
+//! é o modelo do motor, onde uma mutação responde com uma `Operation` e o
+//! trabalho acontece depois. A máquina de estados está no `state`, sem socket à
+//! vista, e os casos provam-se lá como dados.
 //!
 //! **O que isto NÃO prova, e a distinção é a de sempre:** como um motor a sério
 //! se comporta. As respostas aqui foram escritas à mão a partir da mesma
@@ -28,6 +37,10 @@
 //! consigo próprio.
 
 #![cfg(unix)]
+
+mod state;
+
+pub use state::{Reply, State};
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -82,12 +95,15 @@ pub fn serve_at(socket: PathBuf) -> std::io::Result<Running> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let thread = std::thread::spawn(move || {
+        // O estado vive AQUI, nesta thread, e não atrás de um `Mutex`: o falso
+        // serve uma ligação de cada vez, por isso não há nada a partilhar.
+        let mut state = State::new();
         for conn in listener.incoming() {
             if flag.load(Ordering::SeqCst) {
                 break;
             }
             if let Ok(mut s) = conn {
-                let _ = handle(&mut s);
+                let _ = handle(&mut s, &mut state);
             }
         }
     });
@@ -115,7 +131,7 @@ fn next_id() -> u64 {
 
 /// Lê um pedido e escreve a resposta. Uma por ligação (`Connection: close`),
 /// que é exactamente o que o cliente faz.
-fn handle(stream: &mut UnixStream) -> std::io::Result<()> {
+fn handle(stream: &mut UnixStream, state: &mut State) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -141,66 +157,33 @@ fn handle(stream: &mut UnixStream) -> std::io::Result<()> {
         reader.read_exact(&mut body)?;
     }
 
-    let (status, body) = respond(&method, &path);
+    let Reply {
+        status,
+        body,
+        location,
+    } = state.respond(&method, &path);
     let reason = match status {
         200 => "OK",
+        202 => "Accepted",
         404 => "Not Found",
         409 => "Conflict",
         _ => "Status",
     };
-    let (ctype, payload) = if (200..300).contains(&status) {
-        ("application/json", body)
+    let ctype = if (200..300).contains(&status) {
+        "application/json"
     } else {
-        ("application/problem+json", body)
+        "application/problem+json"
     };
+    // O `Location` só sai quando há operação a acompanhar — um 202 sem ele é
+    // um 202 que não diz onde.
+    let sitio = location
+        .map(|l| format!("Location: {l}\r\n"))
+        .unwrap_or_default();
     write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-        payload.len()
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{sitio}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     )?;
     stream.flush()?;
     stream.shutdown(std::net::Shutdown::Write)
-}
-
-/// A tabela de respostas. Uma linha por forma que o cliente tem de saber ler.
-pub fn respond(method: &str, path: &str) -> (u16, &'static str) {
-    match (method, path) {
-        ("GET", "/v1") => (
-            200,
-            r#"{"api_version":"delonix.node.v1","links":[{"rel":"virtualmachines","href":"/v1/namespaces/default/virtualmachines","method":"GET"}]}"#,
-        ),
-        ("GET", "/v1/node") => (
-            200,
-            r#"{"arch":"aarch64","rootless":true,"cgroup_driver":"cgroupfs","engine_version":"0.0-fake","hostname":"fake-node.invalid","supported_workload_types":["container","vm"]}"#,
-        ),
-        ("GET", "/v1/namespaces/default/virtualmachines") => (
-            200,
-            r#"{"virtual_machines":[{"meta":{"name":"web","namespace":"default"},"status":{"phase":"VIRTUAL_MACHINE_PHASE_RUNNING","ip_addresses":["10.210.0.12"]}},{"meta":{"name":"db","namespace":"default"},"status":{"phase":"VIRTUAL_MACHINE_PHASE_STOPPED"}}]}"#,
-        ),
-        ("GET", "/v1/namespaces/default/virtualmachines/web") => (
-            200,
-            r#"{"meta":{"name":"web","namespace":"default"},"status":{"phase":"VIRTUAL_MACHINE_PHASE_RUNNING","ip_addresses":["10.210.0.12"],"ip_predicted":false}}"#,
-        ),
-        ("POST", "/v1/namespaces/default/virtualmachines/web:start") => (
-            200,
-            r#"{"id":"op-fake-0001","state":"SUCCEEDED","target":"web","verb":"start"}"#,
-        ),
-        // O caso que importa tanto como o feliz: o nó a dizer que não existe,
-        // no formato RFC 9457 que o cliente promete anexar ao erro.
-        ("GET", "/v1/namespaces/default/virtualmachines/fantasma") => (
-            404,
-            r#"{"type":"about:blank","title":"Not Found","status":404,"detail":"no such virtualmachine: fantasma"}"#,
-        ),
-        ("POST", "/v1/namespaces/default/virtualmachines") => (
-            409,
-            r#"{"type":"about:blank","title":"Conflict","status":409,"detail":"virtualmachine web already exists"}"#,
-        ),
-        // Resposta sem corpo nenhum atrás do estado: o cliente tem de a ler
-        // como protocolo partido, não como lista vazia.
-        ("GET", "/v1/truncado") => (200, ""),
-        _ => (
-            404,
-            r#"{"type":"about:blank","title":"Not Found","status":404,"detail":"o no falso nao serve esta rota"}"#,
-        ),
-    }
 }

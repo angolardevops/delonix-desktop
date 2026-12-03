@@ -116,6 +116,15 @@ fn pod_collection(ns: &str) -> String {
 fn pod_resource(ns: &str, name: &str) -> String {
     format!("/v1/namespaces/{ns}/pods/{name}")
 }
+/// `/v1/operations/{id}` — GetOperation.
+///
+/// SEM namespace, e isso é medido e não suposto: a raiz de um nó a sério
+/// anuncia `{"rel":"operations","href":"/v1/operations"}`, ao lado de
+/// `networks` e `volumes` que são namespaced (ver
+/// `reports/2026-10-24-linux-vertical-slice.md`). Uma operação é do NÓ.
+fn operation_resource(id: &str) -> String {
+    format!("/v1/operations/{id}")
+}
 
 /// Onde vive o material TLS deste cliente.
 ///
@@ -354,6 +363,24 @@ impl NodeClient {
     /// `RestoreSnapshot` — `POST .../{vm}/snapshots/{snapshot}:restore` (body `*`).
     pub fn vm_snapshot_restore(&self, name: &str, snapshot: &str) -> Result<Operation> {
         self.post(&snapshot_restore(DEFAULT_NS, name, snapshot), b"{}")
+    }
+
+    // --- OperationService (`delonix.node.v1`) -------------------------------
+    //
+    // Uma mutação não devolve o recurso mudado — devolve uma `Operation`, e o
+    // trabalho acontece DEPOIS. Sem uma leitura da operação, quem chama fica
+    // sem saber se acabou, e um `Operation` com `state: "RUNNING"` lido como
+    // "feito" é a forma mais silenciosa de errar isto.
+    //
+    // Só `GetOperation`: o `ListOperations` precisaria do nome do envelope da
+    // lista, e esse não está em nenhuma captura que eu tenha. Adivinhá-lo daria
+    // um campo que desserializa para vazio sem erro nenhum — todos os campos do
+    // modelo têm `#[serde(default)]` —, que é precisamente o erro invisível que
+    // o cabeçalho do nó falso descreve.
+
+    /// `GetOperation` — `GET /v1/operations/{id}`.
+    pub fn operation(&self, id: &str) -> Result<Operation> {
+        self.get(&operation_resource(id))
     }
 
     // --- ContainerService (`delonix.node.v1`) -------------------------------
@@ -1025,6 +1052,9 @@ mod tests {
             vm_verb("default", "web", "stop"),
             "/v1/namespaces/default/virtualmachines/web:stop"
         );
+        // Uma operação é do NÓ e não de um namespace: nada de
+        // `/v1/namespaces/default/operations/...`.
+        assert_eq!(operation_resource("op-0001"), "/v1/operations/op-0001");
         assert_eq!(
             snapshot_collection("default", "web"),
             "/v1/namespaces/default/virtualmachines/web/snapshots"
