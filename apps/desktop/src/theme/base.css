@@ -44,6 +44,16 @@ button { font: inherit; }
 .nav-badge { margin-left: auto; height: 18px; padding: 0 6px; }
 .sidebar .lbl { padding: 18px 16px 6px; }
 .sidebar .lbl:first-child { padding-top: 6px; }
+/* A 2.ª coluna de navegação (ver components/SubNav.tsx). Separada do carril
+   por uma linha, e nunca desenhada quando a área não tem secções. */
+.subnav { width: var(--w-subnav); flex: none; background: var(--side); border-right: 1px solid var(--line); padding-top: 10px; overflow-y: auto; overflow-x: hidden; }
+.subnav ul { list-style: none; margin: 0; padding: 0; }
+.subnav-item { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--h-row); padding: 0 14px; color: var(--tx2); border: 0; background: transparent; cursor: pointer; text-align: left; }
+.subnav-item:hover { background: var(--bg); color: var(--tx); }
+.subnav-item.on { background: var(--bg); color: var(--tx-on); font-weight: 600; }
+.subnav-item .subnav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subnav-item .count { font-size: var(--fs-sm); color: var(--mut); }
+
 .sidebar-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 10px 16px; }
 .sidebar-foot .foot-line { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 
