@@ -39,9 +39,16 @@ jobs:
         with:
           node-version: 22
 
-      - name: Toolchain Rust (estável + alvos)
+      # Fixada na MESMA versão que o `ci.yml`, e isso não é simetria: um portão
+      # que mede com um compilador e um release que publica com outro é a deriva
+      # mais cara que há, porque só aparece no dia em que se corta uma versão.
+      # (Este workflow só corre em `workflow_dispatch`/tag, por isso o CI não o
+      # exercita — o que o `ci-toolchain.sh` vigia aqui é a versão, que é o que
+      # se pode vigiar sem o correr.)
+      - name: Toolchain Rust (fixada + alvos)
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: ${{ matrix.rust-targets }}
 
       - uses: Swatinem/rust-cache@v2
