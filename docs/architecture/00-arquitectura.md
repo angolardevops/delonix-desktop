@@ -65,6 +65,13 @@ flowchart LR
 - **Core ↔ runtime (LOCAL)**: socket Unix `0600` filtrado por `SO_PEERCRED` — só
   o uid chamador. Loopback/local não é autorização por si; o filtro do servidor
   é. A ponte CLI passa argumentos **separados**, nunca uma linha de shell.
+- **Core ↔ runtime (NÓ REMOTO)**: `tcp://host:porta` com **TLS mútuo** — a CA do
+  nó afixada (`node-ca.crt`) e o nosso par apresentado (`client.crt`/`client.key`,
+  emitidos por `delonix node enroll`). É o MESMO contrato `node.v1` do caso
+  local, sem tenant e sem Bearer: o que autentica é o certificado, não um token.
+  Texto simples em TCP nunca é oferecido nem servido (motor, ADR-0096,
+  fail-closed dos dois lados). **Não confundir com a linha abaixo**: isto é um
+  nó, não a cloud.
 - **Core ↔ cloud (REMOTO)**: TLS + Bearer; tenant derivado do token, nunca do
   cliente.
 
@@ -73,8 +80,8 @@ flowchart LR
 | | LOCAL | REMOTO |
 |---|---|---|
 | Backend | delonix-runtime | delonix-paas |
-| Transporte | socket Unix (`node.v1`) + CLI | HTTPS `/v2` |
-| Auth | `SO_PEERCRED` (uid) | device-flow RFC 8628, Bearer |
+| Transporte | socket Unix (`node.v1`) + CLI, **ou `tcp://` com TLS mútuo** | HTTPS `/v2` |
+| Auth | `SO_PEERCRED` (uid), **ou certificado de cliente** | device-flow RFC 8628, Bearer |
 | Identidade | recursos locais | tenant (do token), ids `vm_`/`app_` |
 | Estado nesta fase | ✅ provado | ⬜ esboço (Fase 4) |
 
@@ -92,9 +99,15 @@ flowchart TB
   D -->|Linux: socket local| L["runtime nativo rootless ✅ provado"]
   D -->|Windows: socket encaminhado| W["WSL2 dedicado ⬜"]
   D -->|macOS: vsock/SSH| M["VM Linux (Apple Virtualization) ⬜"]
-  D -->|qualquer host| RMT["runtime Linux remoto ⬜"]
+  D -->|qualquer host| RMT["runtime Linux remoto 🟨 transporte pronto, por provar"]
 ```
 
+- **Nó remoto**: o transporte TCP+mTLS existe no core e no canal gRPC desde que a
+  ADR-0096 do motor foi aceite (2026-11-19). 🟨 e não ✅ porque **não foi exercido
+  contra um nó a sério**: o que há são testes do que falha fechado (material em
+  falta, CA sem certificados, build sem a feature). Antes de o marcar provado é
+  preciso um nó com `delonix serve node-api --addr tcp://…` e um `delonix node
+  enroll` feito.
 - **Linux**: runtime nativo, rootless. Provado ao vivo neste host (Zorin 18).
 - **Windows**: distribuição WSL2 **dedicada** gerida pelo Delonix (preserva as do
   utilizador); o socket do node-api é encaminhado para o host. Fase 1 (cont.).

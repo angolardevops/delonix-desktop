@@ -1,8 +1,11 @@
 name: CI
 
+# Sem filtro de ramo no `pull_request`: com `branches: [main, develop]`, um PR
+# entre ramos de funcionalidade não disparava NADA e o GitHub mostrava a lista
+# de checks vazia — que se lê como "verde" e é "não-medido". Agora todo o PR é
+# medido, incluindo os que empilham sobre outro ramo de trabalho.
 on:
   pull_request:
-    branches: [main, develop]
   push:
     branches: [main, develop]
 
@@ -16,22 +19,110 @@ permissions:
 
 jobs:
   rust:
+    # Nas três plataformas que o `release.yml` publica. Compilar só em Linux e
+    # descobrir uma quebra de Windows ao cortar uma versão é descobri-la no pior
+    # momento possível — e há código que SÓ existe numa plataforma (o
+    # `cfg(unix)` do transporte por socket), que um único alvo nunca exercita.
     name: Rust (build + test)
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Os labels de macOS estão FIXADOS, e as duas arquitecturas estão aqui.
+        #
+        # Medido em 2026-12-01, não deduzido: de sete tentativas em `macos-latest`,
+        # TRÊS nunca receberam runner — mortas aos ~15 minutos com zero passos
+        # registados. A anotação que o GitHub deixa no job diz-nos porquê, nas
+        # palavras dele:
+        #
+        #   [failure] The job was not acquired by Runner of type hosted even
+        #             after multiple attempts
+        #   [notice]  Due to capacity constraints, jobs targeting macOS arm64
+        #             runners may experience longer queue times.
+        #
+        # Ou seja: é escassez de capacidade de macOS **arm64**, e o GitHub já
+        # tentou várias vezes antes de desistir — um retry nosso não acrescentaria
+        # nada. Nenhuma mudança neste ficheiro cura isso; só a capacidade dele.
+        #
+        # O que a perna Intel acrescenta é que o macOS nunca fica TOTALMENTE
+        # não-medido quando o arm64 é morto à fome — e é uma segunda arquitectura
+        # a sério, que importa porque o `ring` (debaixo do rustls, no caminho
+        # `tcp://` com TLS mútuo) traz assembly por arquitectura. Os runners
+        # Intel são padrão e gratuitos em repositórios públicos, e têm mais
+        # recursos que os arm64 (4 vCPU / 14 GB contra 3 / 7).
+        #
+        # O arm64 FICA, e fica a barrar: é a máquina de quem mantém isto e é o
+        # Mac que a esmagadora maioria usa. Pô-lo em `continue-on-error` deixava
+        # um check vermelho ~43% das vezes por razões que não são código, e um
+        # check assim ensina-se a ignorar — que é pior do que não o ter.
+        #
+        # FIXADOS e não `-latest` porque a migração do `-latest` acontece ao
+        # longo de 1-2 meses: um alvo que se move por baixo de um portão não é um
+        # portão. Hoje `macos-latest` serve `macos-26-arm64` (imagem
+        # 20261123.0526, lida do log de um run que passou), por isso fixar em
+        # `macos-26` não muda o que já corria.
+# O ubuntu fica FIXADO pelo mesmo argumento dos labels de macOS: um
+        # alvo que se move por baixo de um portão não é um portão. Medido no
+        # log deste ramo — o `ubuntu-latest` já serve `ubuntu-26.04` (imagem
+        # 20261122.9), portanto a migração ACONTECEU por baixo de nós, sem um
+        # PR e sem ninguém decidir. Nada quebrou, e é precisamente por isso que
+        # é um aviso e não um incidente.
+        #
+        # O custo fica dito: isto passa a precisar de um bump à mão, e um dia a
+        # imagem é retirada. É o mesmo custo que os macOS já pagam.
+        #
+        # Só a MATRIZ é fixada. Os jobs `web`, `gate_test` e `gate` ficam em
+        # `ubuntu-latest` de propósito: o que eles correm não depende da imagem
+        # (o `web` fixa o Node ele próprio, os outros dois correm `sh`), e
+        # fixá-los acrescentava três sítios para fazer bump sem comprar nada. A
+        # inconsistência é deliberada, e é por isso que está escrita.
+        #
+        # O **windows NÃO fica fixado**, e a razão é medida: o `windows-latest`
+        # serve hoje `windows-2025-vs2026`, e esse é o único label que
+        # corresponde à imagem que corre. Um label de transição é pior alvo do
+        # que o `-latest` — quando a transição acabar, ele é que desaparece.
+        os: [ubuntu-26.04, macos-26, macos-26-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Instalar toolchain Rust estável
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
+      # O `--locked` dos passos de baixo não vale nada sozinho, e isto é
+      # MEDIDO e não deduzido: o `Swatinem/rust-cache` corre `cargo metadata`
+      # para calcular a chave da cache, e isso REPARA o Cargo.lock em disco
+      # antes de qualquer build. Com o lock incompleto — o caso real que o #12
+      # encontrou — um clone limpo do ramo dava
+      #
+      #   error: cannot update the lock file … because --locked was passed
+      #
+      # e o CI passava a verde. O gate existia; o que faltava era correr ANTES
+      # de quem o conserta, que é aqui.
+      # `shell: bash` porque este passo corre nas QUATRO pernas, e no Windows o
+      # shell por omissão é o PowerShell — onde `> /dev/null` tenta abrir um
+      # ficheiro com esse nome e dá `OpenError`. Foi o que aconteceu: medido no
+      # primeiro run deste PR, com as outras três pernas verdes. O `bash` que o
+      # Git for Windows traz existe em todos os runners, e assim o passo é o
+      # MESMO nas quatro em vez de um por plataforma.
+      #
+      # O redireccionamento não é cosmético: sem ele, o JSON do `cargo
+      # metadata` vai inteiro para o log, quatro vezes, em cada corrida.
+      - name: O Cargo.lock está completo
+        shell: bash
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: Cache de build
         uses: Swatinem/rust-cache@v2
 
+      # A formatação não depende da plataforma: uma vez chega.
       - name: Formatação (fmt --check)
+        if: matrix.os == 'ubuntu-26.04'
         run: cargo fmt --all --check
 
+      # O clippy corre nas três DE PROPÓSITO: o que muda entre plataformas é o
+      # código atrás de `cfg`, e esse é exactamente o que um alvo só nunca vê.
       - name: Lint (clippy -D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -44,14 +135,30 @@ jobs:
       - name: Testes
         run: cargo test --workspace --locked
 
+      # O caminho TCP+mTLS vive atrás da feature `tls`, e NENHUM dos passos de
+      # cima o compila: `--all-targets` escolhe targets, não features. Medido
+      # neste ramo, não deduzido: `cargo test -p delonix-desktop-core` dá 16
+      # testes e `--features tls` dá 32 — metade não corria em lado nenhum, e a
+      # metade que faltava era a do ÚNICO transporte que um utilizador de
+      # Windows tem para um nó.
+      #
+      # Os passos de cima FICAM, e não são redundantes: o build por omissão é o
+      # que qualquer pessoa recebe, e `--all-features` nunca o exercita. São as
+      # duas configurações que existem, e as duas têm de passar.
+      - name: Lint com todas as features
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+
+      - name: Testes com todas as features
+        run: cargo test --workspace --all-features --locked
+
   web:
     name: Web (typecheck + build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Instalar Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -62,5 +169,69 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Os testes do frontend existiam e não corriam em lado nenhum: 22
+      # ficheiros, 273 casos, nenhum workflow a chamá-los. Um conjunto de
+      # testes que ninguém corre não é uma rede — é um ficheiro.
+      - name: Testes
+        run: npm test
+
       - name: Build web
         run: npm run build:web
+
+  # O teste do portão. Corre ao lado das outras pernas e ENTRA no `needs:` dele
+  # — ou seja, o portão exige que o seu próprio teste tenha passado.
+  #
+  # Existe porque as combinações com que o portão foi provado quando nasceu
+  # foram uma shell local que ninguém volta a correr, e porque o valor que
+  # realmente aconteceu depois (`abandoned`, no PR #10) não estava nelas.
+  gate_test:
+    name: Portão (teste)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Testar a regra do portão
+        run: sh .github/scripts/ci-gate-test.sh
+
+  # O PORTÃO. A protecção do `develop` exigia o contexto `Rust (build + test)`,
+  # o nome que o job tinha quando era de uma plataforma só. Ao ganhar a matriz,
+  # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
+  # e o nome nu deixou de ser produzido por alguém — ou seja, todo o PR para o
+  # `develop` ficou preso num check que não pode chegar. Medido, não deduzido.
+  #
+  # E voltou a acontecer, nesta mesma mudança: ao fixar a matriz no
+  # `ubuntu-26.04`, o contexto passou de `… (ubuntu-latest)` a
+  # `… (ubuntu-26.04)`. É a segunda vez que os nomes das pernas mudam, e desta
+  # vez não quebrou nada — porque é este portão que a protecção exige, e ele
+  # não sabe nem precisa de saber quantas plataformas existem. Era para isto.
+  #
+  # A correcção não é alargar a lista de contextos exigidos: volta a quebrar na
+  # próxima vez que a matriz mudar, e quebra em silêncio. É UM contexto estável
+  # (`CI`) que agrega as pernas, e que a protecção do ramo pode exigir para
+  # sempre sem saber quantas plataformas existem.
+  #
+  # O `if: always()` não é decoração, é o que faz o portão valer algo: sem ele,
+  # um `needs:` cuja dependência falha deixa este job SKIPPED — e o GitHub conta
+  # um check exigido `skipped` como satisfeito. Um portão que desaparece quando
+  # há o que barrar é pior do que nenhum, porque lê-se verde.
+  #
+  # A regra está em `.github/scripts/ci-gate.sh`, com o seu teste ao lado, e
+  # não em linha aqui: um bloco de shell dentro do YAML não se corre à mão nem
+  # se testa, e este portão é a única coisa que a protecção do ramo exige.
+  gate:
+    name: CI
+    needs: [rust, web, gate_test]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      # A lista de pernas NÃO se repete aqui: é o `needs:` de cima, entregue em
+      # JSON. Duas listas é como as duas deixam de concordar em silêncio, e
+      # aqui o silêncio significa uma perna que o portão deixou de olhar.
+      NEEDS: ${{ toJSON(needs) }}
+    steps:
+      # O portão passou a precisar do repositório, porque a regra vive nele.
+      # Um checkout falhado falha o portão, que é o lado certo para falhar.
+      - uses: actions/checkout@v7
+
+      - name: Exigir que todas as pernas tenham passado
+        run: sh .github/scripts/ci-gate.sh

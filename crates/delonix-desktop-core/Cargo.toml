@@ -6,10 +6,39 @@ license.workspace = true
 repository.workspace = true
 description = "Camada-core do Delonix Desktop: cliente do contrato delonix.node.v1 (socket Unix) e ponte CLI-JSON. É o backend que os comandos Tauri invocam — sem dependência da GUI."
 
+[features]
+# O caminho TCP+mTLS. DESLIGADO por omissão: este crate foi escrito para não
+# arrastar um stack de rede, e o socket Unix continua a não arrastar nada. Quem
+# precisa de chegar a um nó remoto liga a feature e paga o rustls então.
+default = []
+# Liga também o servidor TLS do nó falso, para o teste ponta-a-ponta ter com
+# quem falar. Sem isto o teste compilaria contra um falso sem listener.
+tls = ["dep:rustls", "dep:rustls-pemfile", "dep:rustls-pki-types", "delonix-fake-node/tls"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# `ring` e não `aws-lc-rs`: o aws-lc exige cmake e um compilador de C no sítio
+# onde isto se constrói, e o motor fez a mesma escolha pela mesma razão.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-pemfile = { version = "2", optional = true }
+rustls-pki-types = { version = "1", optional = true }
 
 [[bin]]
 name = "delonix-desktop-proof"
 path = "src/bin/proof.rs"
+
+[dev-dependencies]
+# O nó falso, para os testes de transporte. Só de desenvolvimento: nada do que
+# se publica depende dele.
+delonix-fake-node = { path = "../delonix-fake-node" }
+# Emite os certificados DENTRO do teste. Nenhum vai para o repositório: um
+# par commitado é um par que vive para sempre e que qualquer um tem.
+rcgen = "0.14"
+# O cliente lê a CA, o certificado e a chave de FICHEIROS (caminhos, nunca
+# bytes — ver o `TlsMaterial`), por isso o teste tem de os escrever em disco.
+# Um directório com guarda, que se apaga em qualquer saída, incluindo a que
+# estoura: um teste que deixa ficheiros atrás de si é um teste que suja a
+# máquina de quem o corre.
+tempfile = "3"
+serde_json.workspace = true
