@@ -60,22 +60,65 @@ jobs:
         # portão. Hoje `macos-latest` serve `macos-26-arm64` (imagem
         # 20261123.0526, lida do log de um run que passou), por isso fixar em
         # `macos-26` não muda o que já corria.
-        os: [ubuntu-latest, macos-26, macos-26-intel, windows-latest]
+# O ubuntu fica FIXADO pelo mesmo argumento dos labels de macOS: um
+        # alvo que se move por baixo de um portão não é um portão. Medido no
+        # log deste ramo — o `ubuntu-latest` já serve `ubuntu-26.04` (imagem
+        # 20261122.9), portanto a migração ACONTECEU por baixo de nós, sem um
+        # PR e sem ninguém decidir. Nada quebrou, e é precisamente por isso que
+        # é um aviso e não um incidente.
+        #
+        # O custo fica dito: isto passa a precisar de um bump à mão, e um dia a
+        # imagem é retirada. É o mesmo custo que os macOS já pagam.
+        #
+        # Só a MATRIZ é fixada. Os jobs `web`, `gate_test` e `gate` ficam em
+        # `ubuntu-latest` de propósito: o que eles correm não depende da imagem
+        # (o `web` fixa o Node ele próprio, os outros dois correm `sh`), e
+        # fixá-los acrescentava três sítios para fazer bump sem comprar nada. A
+        # inconsistência é deliberada, e é por isso que está escrita.
+        #
+        # O **windows NÃO fica fixado**, e a razão é medida: o `windows-latest`
+        # serve hoje `windows-2025-vs2026`, e esse é o único label que
+        # corresponde à imagem que corre. Um label de transição é pior alvo do
+        # que o `-latest` — quando a transição acabar, ele é que desaparece.
+        os: [ubuntu-26.04, macos-26, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Instalar toolchain Rust estável
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
+      # O `--locked` dos passos de baixo não vale nada sozinho, e isto é
+      # MEDIDO e não deduzido: o `Swatinem/rust-cache` corre `cargo metadata`
+      # para calcular a chave da cache, e isso REPARA o Cargo.lock em disco
+      # antes de qualquer build. Com o lock incompleto — o caso real que o #12
+      # encontrou — um clone limpo do ramo dava
+      #
+      #   error: cannot update the lock file … because --locked was passed
+      #
+      # e o CI passava a verde. O gate existia; o que faltava era correr ANTES
+      # de quem o conserta, que é aqui.
+      # `shell: bash` porque este passo corre nas QUATRO pernas, e no Windows o
+      # shell por omissão é o PowerShell — onde `> /dev/null` tenta abrir um
+      # ficheiro com esse nome e dá `OpenError`. Foi o que aconteceu: medido no
+      # primeiro run deste PR, com as outras três pernas verdes. O `bash` que o
+      # Git for Windows traz existe em todos os runners, e assim o passo é o
+      # MESMO nas quatro em vez de um por plataforma.
+      #
+      # O redireccionamento não é cosmético: sem ele, o JSON do `cargo
+      # metadata` vai inteiro para o log, quatro vezes, em cada corrida.
+      - name: O Cargo.lock está completo
+        shell: bash
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: Cache de build
         uses: Swatinem/rust-cache@v2
 
       # A formatação não depende da plataforma: uma vez chega.
       - name: Formatação (fmt --check)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-26.04'
         run: cargo fmt --all --check
 
       # O clippy corre nas três DE PROPÓSITO: o que muda entre plataformas é o
@@ -112,10 +155,10 @@ jobs:
     name: Web (typecheck + build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Instalar Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -145,7 +188,7 @@ jobs:
     name: Portão (teste)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Testar a regra do portão
         run: sh .github/scripts/ci-gate-test.sh
@@ -155,6 +198,12 @@ jobs:
   # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
   # e o nome nu deixou de ser produzido por alguém — ou seja, todo o PR para o
   # `develop` ficou preso num check que não pode chegar. Medido, não deduzido.
+  #
+  # E voltou a acontecer, nesta mesma mudança: ao fixar a matriz no
+  # `ubuntu-26.04`, o contexto passou de `… (ubuntu-latest)` a
+  # `… (ubuntu-26.04)`. É a segunda vez que os nomes das pernas mudam, e desta
+  # vez não quebrou nada — porque é este portão que a protecção exige, e ele
+  # não sabe nem precisa de saber quantas plataformas existem. Era para isto.
   #
   # A correcção não é alargar a lista de contextos exigidos: volta a quebrar na
   # próxima vez que a matriz mudar, e quebra em silêncio. É UM contexto estável
@@ -182,7 +231,7 @@ jobs:
     steps:
       # O portão passou a precisar do repositório, porque a regra vive nele.
       # Um checkout falhado falha o portão, que é o lado certo para falhar.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Exigir que todas as pernas tenham passado
         run: sh .github/scripts/ci-gate.sh
