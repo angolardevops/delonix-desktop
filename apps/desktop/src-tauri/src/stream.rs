@@ -149,6 +149,13 @@ pub fn dlx_stream_stop(streams: State<'_, Streams>, id: String) {
 #[derive(Default)]
 pub struct NodeLogs(pub Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>);
 
+// Oito argumentos, e o clippy conta-os todos — mas DOIS deles não vêm de quem
+// chama: o `AppHandle` e o `State<NodeLogs>` são injectados pelo Tauri. A
+// superfície de IPC com o frontend são os SEIS restantes (`id`, `name`,
+// `namespace`, `follow`, `tailLines`, `timestamps`), e juntá-los numa struct
+// mudava a forma do payload que o JS envia — ver `tauriClient.ts`, que os passa
+// como campos — sem comprar nada. O `allow` é por isso, e fica dito.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn node_logs_start(
     app: AppHandle,

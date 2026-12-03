@@ -2,8 +2,16 @@
 resolver = "2"
 members = ["crates/*"]
 
-# apps/desktop/src-tauri entra no workspace quando as deps de sistema Tauri
-# (libwebkit2gtk-4.1-dev …) estiverem presentes. Ver docs/architecture/.
+# apps/desktop/src-tauri fica FORA deste workspace de propósito: tem o seu
+# próprio Cargo.lock e o seu próprio job de CI (`desktop`).
+#
+# A razão que aqui estava escrita — «entra quando as deps de sistema Tauri
+# (libwebkit2gtk-4.1-dev …) estiverem presentes» — é verdadeira no LINUX e foi
+# lida como sendo de todas as plataformas. Medido a 2026-12-03: no macOS a
+# janela compila, passa os testes e fica limpa no clippy sem instalar nada (o
+# Tauri usa o WebKit do sistema). Entrar no workspace continua a não ser a
+# resposta, porque obrigaria o `cargo build --workspace` do Linux e do Windows
+# a compilá-la sem as deps delas; o job dedicado é que é.
 
 [workspace.package]
 edition = "2021"

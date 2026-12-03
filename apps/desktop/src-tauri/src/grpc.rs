@@ -16,6 +16,18 @@
 use delonix_desktop_core::Transport;
 
 /// Cliente gRPC gerado do subconjunto de `delonix.node.v1` (ver `proto/`).
+///
+/// O `allow` é do código GERADO, e não de código deste repositório: cada método
+/// do cliente devolve `Result<_, tonic::Status>`, e o `tonic::Status` tem 176
+/// bytes. O `clippy::result_large_err` da 1.100 marca os quatro métodos de
+/// stream por isso, num ficheiro que o `tonic-build` escreve no `OUT_DIR` e
+/// reescreve a cada build — não há nada aqui para tornar menor, e o tamanho é
+/// do tonic. A sugestão do próprio lint (`Box<tonic::Status>`) mudaria a
+/// assinatura que o tonic gera, que não é nossa para mudar.
+///
+/// Está no módulo e não no crate de propósito: assim um `Err` grande escrito
+/// POR NÓS, em qualquer outro sítio, continua a ser apanhado.
+#[allow(clippy::result_large_err)]
 pub mod pb {
     tonic::include_proto!("delonix.node.v1");
 }
