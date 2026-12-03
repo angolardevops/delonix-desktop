@@ -107,15 +107,83 @@ async fn dlx_write_text(path: String, content: String) -> Result<(), String> {
         .map_err(|e| format!("não foi possível gravar em {trimmed}: {e}"))
 }
 
+/// O sistema onde isto corre, para o frontend poder ser nativo onde tem de ser.
+///
+/// Num Mac a janela tem semáforos (os três círculos, à ESQUERDA) e a aplicação
+/// tem um menu na barra do sistema. No Windows e no Linux não tem nem um nem
+/// outro, e é a app que os desenha. Sem saber onde está, o frontend desenha
+/// sempre os seus — e foi isso que aconteceu: numa captura de 2026-12-03 a app
+/// mostrava, num Mac, botões de janela ao estilo Windows no canto DIREITO e um
+/// menu próprio em português ao lado do menu nativo em inglês que o macOS já
+/// estava a mostrar. Dois menus e os botões no sítio errado.
+#[tauri::command]
+fn dlx_platform() -> &'static str {
+    std::env::consts::OS
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // A janela, onde o sistema tem opinião sobre ela.
+        //
+        // A configuração passa a trazer `decorations: true` + `titleBarStyle:
+        // Overlay` + `hiddenTitle: true`, e isso é para o **macOS**: devolve os
+        // semáforos (os três círculos, à esquerda) e põe-nos POR CIMA do nosso
+        // cabeçalho em vez de numa barra à parte — o que o VS Code e o Podman
+        // Desktop fazem. O `hiddenTitle` tira o título centrado, que numa barra
+        // transparente aparecia por cima do nosso conteúdo.
+        //
+        // **Porque é que não é em tempo de execução.** Foi a primeira tentativa
+        // e está medida: `set_decorations(true)` seguido de
+        // `set_title_bar_style(Overlay)` no `setup()` dá uma barra nativa CLARA
+        // por cima do cabeçalho escuro — o `Overlay` não pega. O motivo está na
+        // implementação: `Overlay` é `titlebar_transparent` + 
+        // `fullsize_content_view`, e o `set_decorations` reescreve a máscara de
+        // estilo da janela por cima disso. Na criação o Tauri aplica os três
+        // juntos e o resultado é o certo.
+        //
+        // O custo está aqui e é das OUTRAS plataformas: `decorations: true` no
+        // Windows e no Linux traria uma barra nativa por cima da nossa. Por
+        // isso o `setup()` volta a tirá-las lá — ao preço de um possível
+        // relance da moldura no arranque. Não está medido: nenhuma das duas é
+        // construída em CI (ver as issues #18 e #19), e dizê-lo é melhor do que
+        // deixar alguém descobri-lo.
+        .setup(|_app| {
+            #[cfg(not(target_os = "macos"))]
+            {
+                use tauri::Manager;
+                if let Some(w) = _app.get_webview_window("main") {
+                    let _ = w.set_decorations(false);
+                }
+            }
+            Ok(())
+        })
         // Plugins oficiais do SO (eixo A). O window-state restaura a geometria
         // da janela ao arrancar e guarda-a ao sair (§7) — tem de entrar cedo
         // para apanhar a criação da janela. Os restantes expõem comandos que o
         // frontend invoca por `lib/native.ts`, autorizados em
         // `capabilities/default.json`.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // O estado da janela guarda GEOMETRIA, não a moldura.
+        //
+        // Medido a 2026-12-03, e foi o que fez os semáforos desaparecerem
+        // depois de a configuração os pedir: o plugin guarda e repõe também o
+        // `decorated`, e o `~/Library/Application Support/<app>/
+        // .window-state.json` desta máquina tinha `"decorated": false` de todos
+        // os arranques anteriores. Ou seja, repunha-o POR CIMA do que a
+        // configuração pede, a cada arranque, e a janela ficava sem semáforos e
+        // sem barra — sem forma de se fechar com o rato.
+        //
+        // A moldura é uma decisão da PLATAFORMA (ver o bloco da janela abaixo),
+        // não uma preferência que o utilizador arrastou. Guardá-la é guardar a
+        // decisão da versão anterior da app e impô-la à seguinte.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::DECORATIONS,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -129,6 +197,7 @@ pub fn run() {
         .manage(stream::NodeExecs::default())
         .manage(exec::Execs::default())
         .invoke_handler(tauri::generate_handler![
+            dlx_platform,
             dlx_json,
             dlx_run,
             dlx_login,

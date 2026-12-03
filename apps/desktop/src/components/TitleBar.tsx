@@ -1,8 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "../lib/client";
 import { cmd } from "../lib/cli";
 import { useResource } from "../lib/hooks";
-import { aboutDialog, copyText } from "../lib/native";
+import { aboutDialog, copyText, platformName } from "../lib/native";
 import { useApp } from "../app/context";
 import { Icon, Logo } from "./Icon";
 import { Popover } from "./Popover";
@@ -168,6 +168,14 @@ function NamespacePicker() {
 export function TitleBar() {
   const { openPalette, sidebarCollapsed, toggleSidebar, go, openDock, toast } = useApp();
 
+  // Num Mac a janela tem semáforos NATIVOS à esquerda (ver o `setup()` do
+  // src-tauri/src/lib.rs, que liga o `TitleBarStyle::Overlay`), por isso este
+  // cabeçalho não desenha os seus. `null` enquanto não se sabe, e aí desenha-os
+  // — não saber nunca pode deixar a janela sem forma de se fechar.
+  const [os, setOs] = useState<string | null>(null);
+  useEffect(() => { void platformName().then(setOs); }, []);
+  const mac = os === "macos";
+
   // `document.execCommand` atua sobre o input/seleção com foco — é o caminho que
   // o webview oferece para Copiar/Selecionar sem permissões extra de clipboard.
   const edit = (cmd: "copy" | "cut" | "selectAll") => { try { document.execCommand(cmd); } catch { /* sem seleção */ } };
@@ -236,7 +244,7 @@ export function TitleBar() {
   ];
 
   return (
-    <div className="titlebar" data-tauri-drag-region>
+    <div className={`titlebar${mac ? " mac" : ""}`} data-tauri-drag-region>
       <button
         className="wc ham"
         type="button"
@@ -266,11 +274,15 @@ export function TitleBar() {
         Pesquisar workloads, imagens ou comandos
         <span className="k" style={{ marginLeft: "auto" }}>Ctrl K</span>
       </button>
-      <div style={{ display: "flex" }}>
-        <button className="wc" type="button" aria-label="Minimizar" onClick={() => void win("minimize")}><Icon name="min" /></button>
-        <button className="wc" type="button" aria-label="Maximizar" onClick={() => void win("toggleMaximize")}><Icon name="max" /></button>
-        <button className="wc x" type="button" aria-label="Fechar" onClick={() => void win("close")}><Icon name="close" /></button>
-      </div>
+      {/* Os botões de janela só existem onde o sistema não os dá. Num Mac são
+          os semáforos nativos, no canto esquerdo. */}
+      {!mac && (
+        <div style={{ display: "flex" }}>
+          <button className="wc" type="button" aria-label="Minimizar" onClick={() => void win("minimize")}><Icon name="min" /></button>
+          <button className="wc" type="button" aria-label="Maximizar" onClick={() => void win("toggleMaximize")}><Icon name="max" /></button>
+          <button className="wc x" type="button" aria-label="Fechar" onClick={() => void win("close")}><Icon name="close" /></button>
+        </div>
+      )}
     </div>
   );
 }

@@ -24,6 +24,12 @@ button { font: inherit; }
 
 /* Barra de título */
 .titlebar { display: flex; align-items: center; height: var(--h-titlebar); background: var(--side); border-bottom: 1px solid var(--line); user-select: none; }
+/* Num Mac os semáforos nativos ficam POR CIMA deste cabeçalho (TitleBarStyle
+   Overlay): abre-se-lhes o espaço à esquerda. O valor é a largura dos três
+   círculos mais a margem do sistema — a documentação do Tauri avisa que a
+   altura da barra varia com a versão do macOS, por isso só se reserva LARGURA,
+   que não varia. */
+.titlebar.mac { padding-left: 76px; }
 .titlebar .brand { display: flex; align-items: center; gap: 8px; padding: 0 14px; font-weight: 600; }
 .ctx { display: flex; height: 100%; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .mb { height: var(--h-titlebar); padding: 0 10px; border: 0; background: transparent; color: var(--tx2); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }

@@ -138,3 +138,37 @@ export async function aboutDialog(message: string, title = "Sobre"): Promise<voi
     /* best-effort */
   }
 }
+
+// --- Que sistema é este -----------------------------------------------------
+//
+// Não é curiosidade: é o que permite à app parar de desenhar o que o sistema já
+// desenha. Num Mac a janela tem semáforos à esquerda e a aplicação tem menu na
+// barra do sistema; no Windows e no Linux não tem nem um nem outro. Sem isto, o
+// frontend desenha sempre os seus — e desenhava: numa captura de 2026-12-03,
+// botões de janela ao estilo Windows no canto DIREITO de um Mac.
+//
+// Memoizado: a resposta não muda enquanto a app corre.
+let platformProbe: Promise<string> | null = null;
+
+export async function platformName(): Promise<string> {
+  if (platformProbe) return platformProbe;
+  platformProbe = (async () => {
+    if (!isTauri()) return "";
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<string>("dlx_platform");
+    } catch {
+      // Um comando que falha não é «não é um Mac» — é «não sei». As duas
+      // respostas pedem coisas diferentes a quem lê, mas aqui só há uma saída
+      // segura: não esconder os botões de janela, porque sem eles e sem
+      // semáforos a janela fica sem forma de se fechar.
+      return "";
+    }
+  })();
+  return platformProbe;
+}
+
+/// Só para os testes: esquece a resposta memoizada.
+export function resetPlatformProbe(): void {
+  platformProbe = null;
+}
