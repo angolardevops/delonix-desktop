@@ -135,6 +135,48 @@ test no_macos_um_socket_nao_manda_correr_o_servidor_nesta_maquina ... FAILED
 Fora do macOS a frase continua palavra por palavra a mesma, e há um teste
 `cfg(not(target_os = "macos"))` a exigi-lo.
 
+## 4b. O job novo ficou vermelho na primeira corrida, e o que isso ensinou
+
+Vale ficar escrito, porque a causa não era o macOS nem este código.
+
+O passo do clippy falhou na perna `macos-26` (run 47138147092) com quatro erros
+num ficheiro que **não está neste repositório**:
+
+```
+error: the `Err`-variant returned from this function is very large
+  --> …/out/delonix.node.v1.rs:286
+     the `Err`-variant is at least 176 bytes
+     = note: `-D clippy::result-large-err` implied by `-D warnings`
+```
+
+São os quatro métodos de stream que o `tonic-build` escreve no `OUT_DIR`, e o
+`Err` é o `tonic::Status` do tonic. Resolve-se com um `#[allow]` **no módulo do
+código gerado** — não no crate, para que um `Err` grande escrito por nós, em
+qualquer outro sítio, continue a ser apanhado.
+
+**E o mesmo comando passava nesta máquina.** A causa, medida:
+
+| | |
+|---|---|
+| local (toolchain activa) | `clippy 0.1.96`, 2026-05-25 |
+| runner (`@stable`) | `clippy 0.1.100`, 2026-11-25 |
+
+Reproduzido na hora com a 1.100.1 que já estava instalada aqui: rc=101, os
+mesmos quatro erros. O `result_large_err` ficou mais severo entre as duas, e a
+mudança chegou sem ninguém tocar no código.
+
+Duas lições, e a segunda é a que fica:
+
+1. **`-D warnings` sobre uma toolchain que se move não é um portão** — é
+   palavra por palavra o argumento que o `ci.yml` já tem escrito para os labels
+   dos runners, nunca aplicado à toolchain. Tem issue, com o custo das duas
+   respostas.
+2. **Um portão corrido localmente noutra toolchain não é o portão do CI.** Os
+   números do §1 deste relatório foram medidos na 1.96; os do rodapé foram
+   remedidos na 1.100.1, que é o que o CI tem. Enquanto a `stable` for o alvo,
+   uma validação local que queira dizer algo corre-se com a toolchain do CI —
+   é a mesma família de «duas builds com a mesma versão não são a mesma build».
+
 ## 5. O que isto NÃO prova
 
 - **A perna `tcp://` com TLS mútuo contra um nó a sério.** As formas estão
