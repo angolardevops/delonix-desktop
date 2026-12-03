@@ -74,7 +74,7 @@ fn um_post_com_corpo_devolve_a_operacao() {
     let op = c.vm_start("web").expect("POST :start");
     assert_eq!(op.id, "op-fake-0001");
     assert_eq!(op.verb, "start");
-    assert_eq!(op.state, "SUCCEEDED");
+    assert_eq!(op.state, "OPERATION_STATE_SUCCEEDED");
 }
 
 #[test]
@@ -130,11 +130,14 @@ fn uma_paragem_e_uma_operacao_que_ainda_nao_acabou() {
     let (_fake, c) = fake();
     let op = c.vm_stop("web").expect("POST :stop");
     assert_eq!(
-        op.state, "RUNNING",
+        op.state, "OPERATION_STATE_RUNNING",
         "a paragem tem trabalho, não está feita"
     );
     assert_eq!(op.verb, "stop");
-    assert_eq!(op.target, "web", "a operação diz em QUEM está a trabalhar");
+    assert_eq!(
+        op.target, "VirtualMachine/default/web",
+        "a operação diz em QUEM está a trabalhar, qualificado"
+    );
     assert!(!op.id.is_empty(), "sem id não há como acompanhar");
 }
 
@@ -150,7 +153,7 @@ fn a_vm_so_muda_depois_de_a_operacao_assentar() {
     );
 
     let op = c.vm_stop("web").expect("POST :stop");
-    assert_eq!(op.state, "RUNNING");
+    assert_eq!(op.state, "OPERATION_STATE_RUNNING");
 
     // Entre a mutação e o fim do trabalho, o recurso é o de antes. Quem lesse
     // aqui e acreditasse mostraria à pessoa um estado que ainda não aconteceu.
@@ -162,7 +165,7 @@ fn a_vm_so_muda_depois_de_a_operacao_assentar() {
 
     let fim = c.operation(&op.id).expect("GET da operação");
     assert_eq!(fim.id, op.id, "é a MESMA operação, não outra qualquer");
-    assert_eq!(fim.state, "SUCCEEDED");
+    assert_eq!(fim.state, "OPERATION_STATE_SUCCEEDED");
 
     let depois = c.vm("web").expect("depois");
     assert_eq!(depois.status.phase, "VIRTUAL_MACHINE_PHASE_STOPPED");
@@ -182,7 +185,10 @@ fn arrancar_uma_vm_que_ja_corre_nao_e_erro() {
     let op = c
         .vm_start("web")
         .expect("arrancar o que já corre não é erro");
-    assert_eq!(op.state, "SUCCEEDED", "não havia trabalho a fazer");
+    assert_eq!(
+        op.state, "OPERATION_STATE_SUCCEEDED",
+        "não havia trabalho a fazer"
+    );
     assert_eq!(
         c.vm("web").expect("depois").status.phase,
         "VIRTUAL_MACHINE_PHASE_RUNNING",
@@ -197,7 +203,7 @@ fn parar_uma_vm_ja_parada_nao_e_erro() {
     let op = c
         .vm_stop("db")
         .expect("parar o que já está parado não é erro");
-    assert_eq!(op.state, "SUCCEEDED");
+    assert_eq!(op.state, "OPERATION_STATE_SUCCEEDED");
     assert_eq!(
         c.vm("db").expect("depois").status.phase,
         "VIRTUAL_MACHINE_PHASE_STOPPED"
@@ -214,7 +220,7 @@ fn arrancar_uma_vm_parada_da_lhe_fase_e_endereco() {
     assert!(antes.status.ip_addresses.is_empty());
 
     let op = c.vm_start("db").expect("POST :start");
-    assert_eq!(op.state, "RUNNING");
+    assert_eq!(op.state, "OPERATION_STATE_RUNNING");
     c.operation(&op.id).expect("acompanhar até ao fim");
 
     let depois = c.vm("db").expect("depois");

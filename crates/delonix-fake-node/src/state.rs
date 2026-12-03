@@ -25,10 +25,27 @@ use std::fmt::Write as _;
 const FASE_A_CORRER: &str = "VIRTUAL_MACHINE_PHASE_RUNNING";
 const FASE_PARADA: &str = "VIRTUAL_MACHINE_PHASE_STOPPED";
 
-/// Os estados de uma operação, nas palavras do motor (ADR-0042): escreve
-/// `RUNNING` antes do trabalho e termina em `SUCCEEDED` ou `FAILED`.
-const OP_A_CORRER: &str = "RUNNING";
-const OP_FEITA: &str = "SUCCEEDED";
+/// Os estados de uma operação, nos nomes que o proto publica.
+///
+/// **Com o prefixo `OPERATION_STATE_`, e isso é MEDIDO.** Até 2026-12-03 estas
+/// constantes diziam `RUNNING` e `SUCCEEDED` — as palavras que o motor usa no
+/// ADR-0042 para descrever o que escreve no registo —, e os testes afirmavam
+/// essa forma. Contra um `delonix-node-api` a sério (0.2.1, commit 9f8745b70),
+/// uma criação de volume devolveu:
+///
+/// ```text
+/// {"id":"op-428e8e3b86900814", … ,"state":"OPERATION_STATE_SUCCEEDED", … }
+/// ```
+///
+/// Ou seja: todos os testes passavam contra este falso e NENHUM passaria
+/// contra um nó verdadeiro. É exactamente o que o cabeçalho deste crate avisa
+/// — os dois concordarem é consistência, não evidência — e o mais revelador é
+/// que as fases de VM já usavam a forma com prefixo desde o início; só as
+/// operações levaram a forma nua.
+///
+/// Ver `reports/2026-12-03-validacao-contra-no-real.md`.
+const OP_A_CORRER: &str = "OPERATION_STATE_RUNNING";
+const OP_FEITA: &str = "OPERATION_STATE_SUCCEEDED";
 
 /// A resposta a um pedido. O `location` existe porque uma mutação que ainda
 /// tem trabalho responde 202 e diz ONDE se acompanha — e um 202 sem esse
@@ -145,12 +162,24 @@ struct Operacao {
 }
 
 impl Operacao {
+    /// O alvo, qualificado como `Kind/namespace/nome`.
+    ///
+    /// **Inferido de uma medição, e não medido para VMs.** Contra um nó a sério
+    /// o alvo de uma criação de volume veio `Volume/default/validacao-dlx`, e
+    /// não um nome nu — era isso que este falso emitia, e que um teste
+    /// afirmava. Para VMs não há forma medida, porque um nó a sério não serve
+    /// `virtualmachines` hoje (a raiz dele não as anuncia); o que se aplica
+    /// aqui é o PADRÃO do único caso que foi medido.
+    fn alvo_qualificado(&self) -> String {
+        format!("VirtualMachine/default/{}", self.alvo)
+    }
+
     fn json(&self) -> String {
         format!(
             r#"{{"id":"{id}","state":"{estado}","target":"{alvo}","verb":"{verbo}","progress_message":"{msg}"}}"#,
             id = escapa(&self.id),
             estado = if self.feita { OP_FEITA } else { OP_A_CORRER },
-            alvo = escapa(&self.alvo),
+            alvo = escapa(&self.alvo_qualificado()),
             verbo = self.verbo,
             msg = if self.feita {
                 ""
@@ -357,7 +386,11 @@ mod tests {
         let r = s.respond("POST", "/v1/namespaces/default/virtualmachines/web:stop");
         assert_eq!(r.status, 202);
         assert_eq!(r.location.as_deref(), Some("/v1/operations/op-fake-0001"));
-        assert!(corpo(&r).contains(r#""state":"RUNNING""#), "{}", corpo(&r));
+        assert!(
+            corpo(&r).contains(r#""state":"OPERATION_STATE_RUNNING""#),
+            "{}",
+            corpo(&r)
+        );
     }
 
     #[test]
@@ -369,7 +402,7 @@ mod tests {
         assert_eq!(r.status, 200);
         assert!(r.location.is_none(), "não há o que acompanhar");
         assert!(
-            corpo(&r).contains(r#""state":"SUCCEEDED""#),
+            corpo(&r).contains(r#""state":"OPERATION_STATE_SUCCEEDED""#),
             "{}",
             corpo(&r)
         );
@@ -388,7 +421,7 @@ mod tests {
 
         let op = s.respond("GET", "/v1/operations/op-fake-0001");
         assert_eq!(op.status, 200);
-        assert!(corpo(&op).contains(r#""state":"SUCCEEDED""#));
+        assert!(corpo(&op).contains(r#""state":"OPERATION_STATE_SUCCEEDED""#));
 
         let fim = s.respond("GET", "/v1/namespaces/default/virtualmachines/web");
         assert!(corpo(&fim).contains(FASE_PARADA), "{}", corpo(&fim));
