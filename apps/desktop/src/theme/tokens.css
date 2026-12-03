@@ -70,6 +70,7 @@
   --h-titlebar: 34px;
   --w-sidebar: 232px;
   --w-sidebar-rail: 52px;   /* menu colapsado: só ícones */
+  --w-subnav: 184px;        /* a 2.ª coluna: estreita, só leva rótulos curtos */
   --h-dock-bar: 30px;
   --h-statusbar: 24px;
   --h-row: 34px;

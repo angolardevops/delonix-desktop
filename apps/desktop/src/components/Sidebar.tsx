@@ -1,78 +1,81 @@
-import type { Route } from "../app/context";
+// O CARRIL: as áreas, e só elas.
+//
+// Tinha 20 destinos em três grupos. Passa a ter as áreas de `lib/nav.ts`, com
+// as secções na segunda coluna (`SubNav`) — ver o porquê escrito lá. O que
+// ESTE ficheiro deixou de fazer é decidir o que existe: a árvore é dados, e um
+// teste exige que nenhuma rota fique sem lugar nela.
+
 import { useApp } from "../app/context";
 import { useResource } from "../lib/hooks";
+import { NAV, type NavCount, areaOf } from "../lib/nav";
 import { Icon } from "./Icon";
-
-type Item = { route: Route; icon: string; label: string; count?: number | string; badge?: number; dock?: boolean };
 
 export function Sidebar() {
   const { client, route, go, openDock, sidebarCollapsed } = useApp();
   const dash = useResource("dashboard", () => client.dash(), 10000).data;
   const providers = useResource("providers", () => client.providers(), 60000).data;
-  const broken = providers?.flatMap((p) => p.capabilities).filter((c) => c.state !== "supported" && c.state !== "partial").length;
+  const unsupported = providers
+    ?.flatMap((p) => p.capabilities)
+    .filter((c) => c.state !== "supported" && c.state !== "partial").length;
 
-  const groups: { title: string; items: Item[] }[] = [
-    { title: "Trabalho", items: [
-      { route: { name: "workspaces" }, icon: "workspaces", label: "Workspaces" },
-      { route: { name: "overview" }, icon: "overview", label: "Visão geral" },
-      { route: { name: "workloads" }, icon: "workloads", label: "Workloads", count: dash ? dash.containers_total + dash.vms_total : undefined },
-      { route: { name: "images" }, icon: "images", label: "Imagens", count: dash?.images_total },
-      { route: { name: "build" }, icon: "build", label: "Construir" },
-      { route: { name: "volumes" }, icon: "volumes", label: "Volumes", count: dash?.volumes_total },
-      { route: { name: "secrets" }, icon: "secrets", label: "Segredos", count: dash?.secrets_total },
-      { route: { name: "backups" }, icon: "backups", label: "Backups" },
-      { route: { name: "declarative" }, icon: "declarative", label: "Declarativo" },
-      { route: { name: "kubernetes" }, icon: "kubernetes", label: "Kubernetes" },
-      { route: { name: "networks" }, icon: "networks", label: "Redes", count: dash?.networks_total },
-      { route: { name: "registries" }, icon: "registries", label: "Registries" },
-    ] },
-    { title: "Operar", items: [
-      { route: { name: "studio" }, icon: "studio", label: "Architecture Studio" },
-      { route: { name: "events" }, icon: "events", label: "Eventos e métricas" },
-      { route: { name: "logs" }, icon: "logs", label: "Logs" },
-      { route: { name: "files" }, icon: "files", label: "Ficheiros" },
-      { route: { name: "ide" }, icon: "code", label: "Editor" },
-      { route: route, icon: "assistant", label: "Assistente", dock: true },
-    ] },
-    { title: "Sistema", items: [
-      { route: { name: "capabilities" }, icon: "capabilities", label: "Capacidades", badge: broken },
-      { route: { name: "extensions" }, icon: "extensions", label: "Extensões" },
-      { route: { name: "settings" }, icon: "settings", label: "Definições" },
-    ] },
-  ];
-
-  const active = (r: Route, dock?: boolean) => !dock && (r.name === route.name || (r.name === "workloads" && (route.name === "workload" || route.name === "create")));
+  const counts: Record<NavCount, number | undefined> = {
+    workloads: dash ? dash.containers_total + dash.vms_total : undefined,
+    images: dash?.images_total,
+    volumes: dash?.volumes_total,
+    secrets: dash?.secrets_total,
+    networks: dash?.networks_total,
+  };
+  const activeArea = areaOf(route.name);
 
   return (
     <nav id="sidebar-nav" className={`sidebar${sidebarCollapsed ? " rail" : ""}`} aria-label="Navegação principal">
-      {groups.map((g) => (
-        <div key={g.title}>
-          <div className="lbl" aria-hidden={sidebarCollapsed || undefined}>{g.title}</div>
-          <ul>
-            {g.items.map((i) => (
-              <li key={i.label}>
-                <button
-                  type="button"
-                  className={`nav${active(i.route, i.dock) ? " on" : ""}`}
-                  aria-current={active(i.route, i.dock) ? "page" : undefined}
-                  title={sidebarCollapsed ? i.label : undefined}
-                  aria-label={sidebarCollapsed ? i.label : undefined}
-                  onClick={() => (i.dock ? openDock("assistant") : go(i.route))}
-                >
-                  <Icon name={i.icon} />
-                  <span className="nav-label">{i.label}</span>
-                  {i.count !== undefined && <span className="count">{i.count}</span>}
-                  {!!i.badge && <span className="chip bad nav-badge" aria-label={`${i.badge} por resolver`}>{i.badge}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      <ul>
+        {NAV.map((a) => {
+          // Uma área com secções abre na primeira delas; uma área que é um
+          // destino abre nele. O clique nunca leva a lado nenhum.
+          const target = a.route ?? a.children?.[0].route;
+          const on = a.id === activeArea;
+          // O contador do carril é só o da área que É um destino — numa área
+          // com secções, o número pertence à secção e aparece na 2.ª coluna.
+          const count = a.route ? counts[a.id as NavCount] : undefined;
+          // O emblema sobe ao carril mesmo quando o problema vive numa secção:
+          // esconder o número atrás de um clique é esconder o que ele serve.
+          const badge = a.children?.some((c) => c.badge === "unsupported") ? unsupported : undefined;
+          return (
+            <li key={a.id}>
+              <button
+                type="button"
+                className={`nav${on ? " on" : ""}`}
+                aria-current={on ? "page" : undefined}
+                title={sidebarCollapsed ? a.label : undefined}
+                aria-label={sidebarCollapsed ? a.label : undefined}
+                onClick={() => target && go(target)}
+              >
+                <Icon name={a.icon} />
+                <span className="nav-label">{a.label}</span>
+                {count !== undefined && <span className="count">{count}</span>}
+                {!!badge && <span className="chip bad nav-badge" aria-label={`${badge} por resolver`}>{badge}</span>}
+              </button>
+            </li>
+          );
+        })}
+        <li>
+          <button
+            type="button"
+            className="nav"
+            title={sidebarCollapsed ? "Assistente" : undefined}
+            aria-label={sidebarCollapsed ? "Assistente" : undefined}
+            onClick={() => openDock("assistant")}
+          >
+            <Icon name="assistant" />
+            <span className="nav-label">Assistente</span>
+          </button>
+        </li>
+      </ul>
       <div className="sidebar-foot">
-        <div className="foot-line" style={{ color: client.live ? "var(--ok)" : "var(--warn)" }} title={client.live ? "Engine local" : "Duplo local (sem Tauri)"}>
+        <div className="foot-line" style={{ color: client.live ? "var(--ok)" : "var(--warn)" }} title={client.live ? "Engine ligado" : "Duplo local (sem Tauri)"}>
           <span className="dot" />
-          <span className="foot-text">{client.live ? "Engine local" : "Duplo local (sem Tauri)"}</span>
+          <span className="foot-text">{client.live ? "Engine ligado" : "Duplo local (sem Tauri)"}</span>
         </div>
         <div className="muted foot-text" style={{ fontSize: 12 }}>rootless · cgroup v2</div>
       </div>

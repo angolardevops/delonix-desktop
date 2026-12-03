@@ -28,6 +28,27 @@ export type Route =
   | { name: "extensions" }
   | { name: "settings"; section?: "general" | "resources" | "ai" };
 
+/// Os nomes das rotas, em dados — porque o `Route` é um tipo e um tipo não
+/// existe em tempo de execução, e o teste da navegação precisa de os percorrer.
+///
+/// As duas verificações abaixo são do COMPILADOR: esta lista tem de ser
+/// exactamente a união `Route["name"]`, nem a mais nem a menos. Sem elas, uma
+/// rota nova entrava no `Route` e não entrava aqui, e o teste que exige que
+/// toda a rota esteja na navegação passava por não a conhecer — um portão que
+/// não vê o que devia barrar.
+export const ROUTE_NAMES = [
+  "overview", "workspaces", "workloads", "workload", "create", "images", "build",
+  "volumes", "secrets", "backups", "declarative", "studio", "kubernetes", "networks",
+  "registries", "events", "logs", "files", "ide", "capabilities", "extensions", "settings",
+] as const;
+
+type SemFaltar = Exclude<Route["name"], (typeof ROUTE_NAMES)[number]> extends never ? true : never;
+type SemSobrar = Exclude<(typeof ROUTE_NAMES)[number], Route["name"]> extends never ? true : never;
+const _todasListadas: SemFaltar = true;
+const _nenhumaInventada: SemSobrar = true;
+void _todasListadas;
+void _nenhumaInventada;
+
 export type DockTab = "terminal" | "logs" | "assistant" | "activity";
 
 export interface AppCtx {

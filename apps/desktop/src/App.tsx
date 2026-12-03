@@ -5,6 +5,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
+import { SubNav } from "./components/SubNav";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { isTauri, type DelonixClient } from "./lib/client";
@@ -242,6 +243,9 @@ export default function App() {
         )}
         <div className="body">
           <Sidebar />
+          {/* A 2.ª coluna aparece com a área que tem secções e desaparece com
+              ela — ver components/SubNav.tsx. */}
+          <SubNav />
           <main className="main">
             {/* `.page` dá o gutter da janela, centra e limita a largura legível.
                 Barreira por rota: um crash numa tela mostra um fallback
