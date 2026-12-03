@@ -25,11 +25,47 @@ const DEFAULT_NS: &str = "default";
 /// falha de ligação ao socket aponta explicitamente para o comando que o serve.
 fn redact(e: CoreError) -> String {
     match e {
-        CoreError::Connect { socket, .. } => format!(
-            "node-api indisponível em {socket} — inicie `delonix serve node-api`"
-        ),
+        CoreError::Connect { socket, .. } => {
+            format!(
+                "node-api indisponível em {socket} — {}",
+                remedio_de_ligacao(&socket)
+            )
+        }
         other => other.to_string(),
     }
+}
+
+/// O que dizer a quem apanha «não liga», e **não é o mesmo em toda a parte**.
+///
+/// Medido a 2026-12-03 neste Mac, não deduzido: sem `DELONIX_NODE_API_ADDR`, o
+/// `from_env` cai em `/run/delonix-node.sock` — um caminho que o macOS **não
+/// pode** ter, porque o engine é Linux e não corre aqui. A mensagem que estava
+/// aqui mandava então um utilizador de Mac correr `delonix serve node-api` na
+/// máquina dele, que é o único sítio onde esse comando nunca serve de nada: ele
+/// tem de correr DENTRO do convidado.
+///
+/// O que um Mac tem é o convidado (`delonix machine ls` dá-lhe o endereço) e
+/// duas formas de lhe chegar — reencaminhar o socket dele por SSH, e aí este
+/// `unix://` passa a existir de verdade, ou servir o nó em `tcp://` com TLS
+/// mútuo. As duas estão medidas em `reports/2026-12-03-macos-ponta-a-ponta.md`.
+///
+/// Um endpoint `tcp://` leva o seu próprio remédio em qualquer plataforma: o
+/// material de TLS é outro assunto, e mandar reencaminhar um socket a quem
+/// configurou TCP é mandá-lo para o lado errado.
+fn remedio_de_ligacao(endpoint: &str) -> String {
+    if endpoint.starts_with("tcp://") {
+        return "confirme que o nó serve este endereço e que DELONIX_NODE_API_TLS_CA/_CERT/_KEY \
+                apontam para o material certo"
+            .to_string();
+    }
+    if cfg!(target_os = "macos") {
+        return "o macOS não corre o engine: o nó vive no convidado Linux (`delonix machine ls` dá \
+                o endereço). Reencaminhe o socket dele — `ssh -L <socket-local>:<socket-do-nó>` — e \
+                aponte DELONIX_NODE_API_ADDR para o socket local, ou sirva o nó em `tcp://` com \
+                TLS mútuo"
+            .to_string();
+    }
+    "inicie `delonix serve node-api`".to_string()
 }
 
 /// Corre uma operação bloqueante do `NodeClient` fora do runtime async.
@@ -395,4 +431,63 @@ pub async fn node_stack_apply(
 pub async fn node_stack_destroy(path: String) -> Result<serde_json::Value, String> {
     let (stack, manifest) = read_manifest(&path)?;
     on_node(move |c| c.stack_destroy(&stack, &manifest)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Um endpoint `tcp://` leva o seu próprio remédio — e, acima de tudo, NÃO
+    // leva o dos outros: mandar reencaminhar um socket a quem configurou TCP é
+    // mandá-lo procurar no sítio errado.
+    #[test]
+    fn um_endpoint_tcp_nunca_manda_reencaminhar_um_socket() {
+        let r = remedio_de_ligacao("tcp://192.168.64.6:9443");
+        assert!(r.contains("DELONIX_NODE_API_TLS_CA"), "{r}");
+        assert!(!r.contains("ssh -L"), "{r}");
+        assert!(!r.contains("serve node-api"), "{r}");
+    }
+
+    // O defeito que isto fecha, no sítio exacto onde ele vivia: no macOS, o
+    // caminho por omissão (`/run/delonix-node.sock`) não pode existir, e a
+    // mensagem mandava correr aqui o comando que só serve DENTRO do convidado.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_macos_um_socket_nao_manda_correr_o_servidor_nesta_maquina() {
+        let r = remedio_de_ligacao("unix:///run/delonix-node.sock");
+        assert!(
+            !r.contains("serve node-api"),
+            "mandava correr o servidor no Mac: {r}"
+        );
+        assert!(
+            r.contains("machine ls"),
+            "não diz onde está o convidado: {r}"
+        );
+        assert!(r.contains("ssh -L"), "não diz como lhe chegar: {r}");
+    }
+
+    // E fora do macOS nada muda — o Linux corre o engine na própria máquina, e
+    // o remédio continua a ser palavra por palavra o que sempre foi.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn fora_do_macos_um_socket_continua_a_dizer_o_que_sempre_disse() {
+        assert_eq!(
+            remedio_de_ligacao("unix:///run/delonix-node.sock"),
+            "inicie `delonix serve node-api`"
+        );
+    }
+
+    // A mensagem inteira nomeia o endpoint que falhou, em qualquer plataforma:
+    // sem ele, quem lê não sabe se o cliente foi ao socket ou ao TCP.
+    #[test]
+    fn a_mensagem_nomeia_o_endpoint_que_falhou() {
+        let m = redact(CoreError::Connect {
+            socket: "unix:///run/x.sock".into(),
+            source: std::io::Error::other("sem ninguém a atender"),
+        });
+        assert!(
+            m.starts_with("node-api indisponível em unix:///run/x.sock — "),
+            "{m}"
+        );
+    }
 }

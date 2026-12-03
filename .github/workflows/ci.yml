@@ -126,9 +126,9 @@ jobs:
       - name: Lint (clippy -D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # O workspace cobre apenas crates/* — apps/desktop/src-tauri entra quando
-      # as libs de sistema Tauri (libwebkit2gtk-4.1-dev …) estiverem presentes,
-      # por isso o CI não precisa dessas dependências de sistema.
+      # O workspace cobre apenas crates/*. A janela (apps/desktop/src-tauri) é
+      # um sub-workspace à parte e tem o seu próprio job, o `desktop` — onde
+      # está escrito porque é que a exclusão era do LINUX e não de todos.
       - name: Build
         run: cargo build --workspace --locked
 
@@ -177,6 +177,103 @@ jobs:
 
       - name: Build web
         run: npm run build:web
+
+  # A JANELA. Até aqui, nenhum job de CI a compilava — em plataforma NENHUMA.
+  #
+  # O que a excluía estava escrito no `Cargo.toml` de topo e no passo `Build`
+  # acima: «entra no workspace quando as deps de sistema Tauri
+  # (libwebkit2gtk-4.1-dev …) estiverem presentes». A frase é verdadeira **no
+  # Linux** e foi lida como uma propriedade de todas as plataformas. Medido
+  # neste Mac a 2026-12-03, não deduzido: `cargo build` do
+  # `apps/desktop/src-tauri` passa em **45 s** sem instalar uma única biblioteca
+  # de sistema (o Tauri usa o WebKit que o macOS já traz), `cargo test` dá
+  # **28 testes a passar** e o `clippy --all-targets -D warnings` fica limpo
+  # depois de UM achado — ver o `#[allow]` documentado em `stream.rs`.
+  # Ou seja: a janela podia estar a ser compilada desde sempre numa das três
+  # plataformas, e não estava — é o custo de uma plataforma lido como universal.
+  #
+  # **Não precisa do frontend**, e isto também é medido e não deduzido: com o
+  # `../dist` removido e o crate limpo (`cargo clean -p delonix-desktop`, para o
+  # `build.rs` voltar a correr de facto — um build incremental não prova um a
+  # frio), o `cargo build` dá rc=0. O `tauri-build` só exige o `frontendDist`
+  # quando EMPACOTA, e empacotar é o que o `release.yml` faz numa tag. Por isso
+  # este job não traz Node nem `npm ci`: seriam ~2 minutos para provar outra vez
+  # o que o job `web` já prova.
+  #
+  # **Só macOS, e o custo fica dito.** O Linux precisa das deps de sistema (uma
+  # linha de `apt-get`, que o `release.yml` já tem) e o Windows do WebView2 —
+  # cada um é uma medição que se faz na máquina respectiva, e tem a sua issue
+  # aberta. Uma plataforma medida é melhor do que três não-medidas, e é melhor
+  # do que um job que se escreve às cegas para três e falha na primeira
+  # corrida.
+  desktop:
+    name: App desktop (macOS)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Os dois labels de macOS, pelos MESMOS argumentos do job `rust`: o
+        # arm64 é a máquina de quem mantém isto, e o Intel é o que impede que o
+        # macOS fique totalmente não-medido quando o arm64 é morto à fome por
+        # falta de capacidade (4 de 8 tentativas, medido a 2026-12-01).
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar toolchain Rust estável
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # O `tonic-build` (build-dependency desta app, para o gRPC dos streams)
+      # precisa do `protoc` no PATH e já não o traz consigo. Isto MEDE antes de
+      # instalar e diz no log qual dos dois aconteceu — se um dia os runners de
+      # macOS passarem a trazê-lo, o log mostra-o e o passo deixa de gastar o
+      # minuto do brew sem ninguém ter de adivinhar.
+      - name: protoc (o tonic-build precisa dele no PATH)
+        run: |
+          if command -v protoc; then
+            protoc --version
+          else
+            echo "protoc ausente neste runner — a instalar com o brew"
+            brew install protobuf
+            protoc --version
+          fi
+
+      # Pelo mesmo argumento medido do job `rust`: o `rust-cache` corre
+      # `cargo metadata`, que REPARA o lock em disco antes de qualquer build, e
+      # por isso este passo tem de vir ANTES dele ou o `--locked` abaixo não
+      # vale nada. Este lock é o do sub-workspace da app (o src-tauri tem o seu
+      # próprio Cargo.lock), e nunca ninguém o tinha vigiado.
+      - name: O Cargo.lock da app está completo
+        working-directory: apps/desktop/src-tauri
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Cache de build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      # O `cargo fmt --check` NÃO entra aqui, e a razão é medida: o crate da
+      # janela tem 44 blocos que o rustfmt quer mudar, nenhum deles meu, e
+      # arrumá-los são ~500 linhas que não têm nada a ver com o macOS. Fica a
+      # sua issue; um reformat enterrado dentro de outra mudança é como ninguém
+      # consegue rever nem uma nem outra.
+      - name: Lint (clippy -D warnings)
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --locked
+
+      # **28** testes que existiam e não corriam em lado nenhum — o mesmo que o
+      # job `web` encontrou do lado do frontend. Um conjunto de testes que
+      # ninguém corre não é uma rede, é um ficheiro. (31 com os três que esta
+      # mudança traz, e um deles só corre no macOS.)
+      - name: Testes
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
 
   # O teste do portão. Corre ao lado das outras pernas e ENTRA no `needs:` dele
   # — ou seja, o portão exige que o seu próprio teste tenha passado.
@@ -243,7 +340,7 @@ jobs:
   # se testa, e este portão é a única coisa que a protecção do ramo exige.
   gate:
     name: CI
-    needs: [rust, web, gate_test, labels]
+    needs: [rust, web, desktop, gate_test, labels]
     if: always()
     runs-on: ubuntu-latest
     env:
