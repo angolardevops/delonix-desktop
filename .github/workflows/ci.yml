@@ -100,7 +100,17 @@ jobs:
       #
       # e o CI passava a verde. O gate existia; o que faltava era correr ANTES
       # de quem o conserta, que é aqui.
+      # `shell: bash` porque este passo corre nas QUATRO pernas, e no Windows o
+      # shell por omissão é o PowerShell — onde `> /dev/null` tenta abrir um
+      # ficheiro com esse nome e dá `OpenError`. Foi o que aconteceu: medido no
+      # primeiro run deste PR, com as outras três pernas verdes. O `bash` que o
+      # Git for Windows traz existe em todos os runners, e assim o passo é o
+      # MESMO nas quatro em vez de um por plataforma.
+      #
+      # O redireccionamento não é cosmético: sem ele, o JSON do `cargo
+      # metadata` vai inteiro para o log, quatro vezes, em cada corrida.
       - name: O Cargo.lock está completo
+        shell: bash
         run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Cache de build
