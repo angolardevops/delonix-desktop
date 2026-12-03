@@ -110,6 +110,40 @@ verifica 'três pernas, a do meio falha' 1 \
     "$(needs_json rust=success web=failure gate_test=success)" \
     'rust' 'web' 'gate_test'
 
+# A forma REAL, copiada do log do run 47065450008 (2026-12-03). Os casos de cima
+# constroem JSON compacto; o `toJSON(needs)` entrega-o indentado e em VÁRIAS
+# LINHAS, que é a forma que o código de produção recebe de facto — e um teste
+# que só usa a outra prova o algoritmo e não a entrada.
+#
+# Isto é uma amostra do que foi medido naquele dia, não um contrato: se o
+# GitHub mudar a forma, este caso continua verde e é o portão que apanha a
+# mudança, falhando FECHADO (perna sem resultado -> código 2, com o valor em
+# cru no log).
+real=$(cat <<'JSON'
+{
+  "rust": {
+    "result": "success",
+    "outputs": {}
+  },
+  "web": {
+    "result": "success",
+    "outputs": {}
+  },
+  "gate_test": {
+    "result": "success",
+    "outputs": {}
+  }
+}
+JSON
+)
+verifica 'a forma real do toJSON(needs), indentada e em várias linhas' 0 \
+    "$real" 'rust' 'web' 'gate_test' 'success'
+
+# E a mesma forma com uma perna morta à fome, que é o caso do #10.
+verifica 'a forma real com UMA perna abandoned, como no #10' 1 \
+    "$(printf '%s' "$real" | awk '!trocado && sub(/"result": "success"/, "\"result\": \"abandoned\"") { trocado = 1 } { print }')" \
+    'rust' 'abandoned' 'web' 'success'
+
 printf '%s\n' '--- invocação malformada: código 2, distinto de uma perna que falhou ---'
 
 verifica 'NEEDS vazio' 2 '' 'NEEDS'
