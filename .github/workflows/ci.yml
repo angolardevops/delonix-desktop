@@ -119,6 +119,21 @@ jobs:
       - name: Build web
         run: npm run build:web
 
+  # O teste do portão. Corre ao lado das outras pernas e ENTRA no `needs:` dele
+  # — ou seja, o portão exige que o seu próprio teste tenha passado.
+  #
+  # Existe porque as combinações com que o portão foi provado quando nasceu
+  # foram uma shell local que ninguém volta a correr, e porque o valor que
+  # realmente aconteceu depois (`abandoned`, no PR #10) não estava nelas.
+  gate_test:
+    name: Portão (teste)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Testar a regra do portão
+        run: sh .github/scripts/ci-gate-test.sh
+
   # O PORTÃO. A protecção do `develop` exigia o contexto `Rust (build + test)`,
   # o nome que o job tinha quando era de uma plataforma só. Ao ganhar a matriz,
   # passou a reportar-se como `Rust (build + test) (ubuntu-latest)` e companhia,
@@ -134,26 +149,24 @@ jobs:
   # um `needs:` cuja dependência falha deixa este job SKIPPED — e o GitHub conta
   # um check exigido `skipped` como satisfeito. Um portão que desaparece quando
   # há o que barrar é pior do que nenhum, porque lê-se verde.
+  #
+  # A regra está em `.github/scripts/ci-gate.sh`, com o seu teste ao lado, e
+  # não em linha aqui: um bloco de shell dentro do YAML não se corre à mão nem
+  # se testa, e este portão é a única coisa que a protecção do ramo exige.
   gate:
     name: CI
-    needs: [rust, web]
+    needs: [rust, web, gate_test]
     if: always()
     runs-on: ubuntu-latest
     env:
-      RUST: ${{ needs.rust.result }}
-      WEB: ${{ needs.web.result }}
+      # A lista de pernas NÃO se repete aqui: é o `needs:` de cima, entregue em
+      # JSON. Duas listas é como as duas deixam de concordar em silêncio, e
+      # aqui o silêncio significa uma perna que o portão deixou de olhar.
+      NEEDS: ${{ toJSON(needs) }}
     steps:
-      # Imprime as DUAS pernas antes de decidir: um portão que só diz "falhou"
-      # manda procurar. Num job de matriz, `needs.<job>.result` é o agregado —
-      # `success` só quando todas as pernas passaram, e `cancelled` conta como
-      # não-passou, que é o que queremos (um run cancelado não é um run verde).
+      # O portão passou a precisar do repositório, porque a regra vive nele.
+      # Um checkout falhado falha o portão, que é o lado certo para falhar.
+      - uses: actions/checkout@v4
+
       - name: Exigir que todas as pernas tenham passado
-        run: |
-          falhou=0
-          for perna in "rust=$RUST" "web=$WEB"; do
-            nome=${perna%%=*}
-            resultado=${perna#*=}
-            printf '%-5s %s\n' "$nome" "$resultado"
-            [ "$resultado" = success ] || falhou=1
-          done
-          exit $falhou
+        run: sh .github/scripts/ci-gate.sh
