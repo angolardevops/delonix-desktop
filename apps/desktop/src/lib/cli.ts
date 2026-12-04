@@ -130,6 +130,12 @@ export const cmd = {
   imageSbom: (image: string): Argv => ["image", "sbom", image],
   // history: camadas da imagem (digest + tamanho), da base ao topo.
   imageHistory: (image: string): Argv => ["image", "history", image],
+  // O convidado Linux onde o motor corre (só macOS). `start` é SafeWrite —
+  // é o que tira a app do beco «Engine inacessível»; `stop` é Disruptive,
+  // porque leva consigo todos os workloads de lá, e por isso o `act` pede
+  // confirmação sozinho.
+  machineStart: (): Argv => ["machine", "start"],
+  machineStop: (): Argv => ["machine", "stop"],
   // Detalhe completo de uma imagem. É a única porta para a ARQUITECTURA neste
   // motor: o contrato declara `Image.architecture` e devolve-o vazio (medido no
   // 0.2.1), enquanto o `inspect` lê o `config.architecture` do registo. Imprime

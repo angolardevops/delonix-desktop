@@ -142,6 +142,24 @@ export interface WorkloadRow {
   namespace: string;
 }
 
+// --- O convidado Linux (só macOS) -------------------------------------------
+// No macOS o motor corre numa VM. `guest: null` com `problem: null` quer dizer
+// que não há convidado nenhum (normal em Linux/Windows, e em quem ainda não
+// criou um); com `problem` quer dizer que nem se conseguiu perguntar.
+export interface Guest {
+  name: string;
+  running: boolean;
+  cpus: string;
+  memory: string;
+  disk: string;
+  image: string;
+  address: string | null;
+  provisioned: boolean;
+  engine: string;
+  console: string;
+}
+export interface MachineState { guest: Guest | null; problem: string | null }
+
 // --- Socket Docker deste Mac -----------------------------------------------
 // O motor serve uma FATIA da Docker Engine API (21 rotas; 7 recusadas pelo
 // nome). A app põe-na num socket unix 0600 aqui, para que o `docker`, o

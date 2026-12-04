@@ -25,6 +25,11 @@ export function Overview() {
   // de reconciliação (abre o que falta, fecha o que sobra), por isso o
   // intervalo é também a frequência com que um container novo fica alcançável.
   const fwd = useResource("forwards", () => client.forwards(), 5000);
+  // Só se pergunta pelo convidado quando o motor NÃO responde: é a única
+  // altura em que a resposta muda o que a pessoa deve fazer a seguir, e
+  // perguntar sempre seria um `machine status` a cada 5 s por nada.
+  const semMotor = Boolean(dash.error || metrics.error || resources.error);
+  const maq = useResource("machine", () => client.machineStatus(), semMotor ? 5000 : 0);
   const images = useResource("images", () => client.images(), 30000);
   const volumes = useResource(["volumes", namespace], () => client.volumes(namespace), 30000);
 
@@ -91,6 +96,18 @@ export function Overview() {
         <button className="btn" type="button" onClick={() => go({ name: "images" })}><Icon name="activity" />Puxar imagem</button>
         <button className="btn pri" type="button" onClick={() => go({ name: "create" })}><Icon name="plus" />Novo workload</button>
       </PageHead>
+      {semMotor && maq.data?.guest && !maq.data.guest.running && (
+        <section style={{ padding: "14px 24px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", gap: 12 }}>
+          <Chip tone="warn">convidado parado</Chip>
+          <span style={{ color: "var(--tx)" }}>
+            O motor corre dentro do convidado <span className="mono">{maq.data.guest.name}</span>, e ele está parado.
+          </span>
+          <button className="btn pri" type="button" style={{ marginLeft: "auto" }}
+                  onClick={() => void act(cmd.machineStart(), "Arrancar o convidado")}>
+            Arrancar o convidado
+          </button>
+        </section>
+      )}
       {(dash.error || metrics.error || resources.error) && <ErrorNote error={dash.error || metrics.error || resources.error || ""} />}
 
       <HealthPanel

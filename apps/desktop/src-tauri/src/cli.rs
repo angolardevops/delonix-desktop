@@ -122,6 +122,15 @@ const RULES: &[(&[&str], Risk)] = &[
     // CLI e a chamada falha, que é o que faz o reencaminhamento desligar-se
     // sozinho onde não é preciso.
     (&["machine", "status"], Risk::Read),
+    // Arrancar o convidado não destrói nada e é o que tira a app do beco
+    // «Engine inacessível» — SafeWrite, sem confirmação. PARÁ-LO é outra
+    // coisa: leva consigo TODOS os workloads que lá correm, por isso é
+    // Disruptive e passa pela confirmação normal da app, como um
+    // `container restart`. O `machine rm` NÃO entra: apaga o convidado e tudo
+    // o que ele tem dentro, e um prefixo fora desta tabela é recusado — que é
+    // a resposta certa até alguém decidir que a app o deve oferecer.
+    (&["machine", "start"], Risk::SafeWrite),
+    (&["machine", "stop"], Risk::Disruptive),
     (&["volume", "ls"], Risk::Read),
     (&["network", "ls"], Risk::Read),
     // Redes (§8.6): detalhe de uma rede, bloco legível (membros com IP) e
@@ -612,6 +621,19 @@ mod tests {
         // `image inspect` muta estado, por isso corre sem confirmação, como o
         // `network inspect` e o `secret inspect` já corriam.
         assert!(timeout_for(&v("image inspect alpine:latest")).as_secs() <= 120);
+    }
+
+    #[test]
+    fn parar_o_convidado_pede_confirmacao_e_arranca_lo_nao() {
+        // Arrancar tira a app do beco «Engine inacessível» e não destrói nada.
+        assert_eq!(classify(&v("machine start")), Some(Risk::SafeWrite));
+        assert!(!classify(&v("machine start")).unwrap().requires_confirm());
+        // Parar leva consigo TODOS os workloads do convidado.
+        assert_eq!(classify(&v("machine stop")), Some(Risk::Disruptive));
+        assert!(classify(&v("machine stop")).unwrap().requires_confirm());
+        // E apagar o convidado não é oferecido pela app: fora da tabela, o
+        // `classify` é fail-closed e o pedido é recusado.
+        assert_eq!(classify(&v("machine rm")), None);
     }
 
     #[test]

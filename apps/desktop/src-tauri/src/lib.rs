@@ -2,6 +2,7 @@ mod cli;
 mod docker;
 mod exec;
 mod forward;
+mod machine;
 pub mod grpc;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -80,6 +81,26 @@ async fn dlx_forward_sync(
     let (wants, mut skipped) = forward::plan(&listed);
     skipped.extend(forwards.reconcile(guest, &wants).await);
     Ok(forward::State { guest: Some(guest.to_string()), open: forwards.open(), skipped })
+}
+
+/// O convidado Linux onde o motor corre (ver `machine.rs`).
+///
+/// Nunca lança por não haver convidado: isso é um ESTADO, não um erro, e a UI
+/// precisa de o distinguir de «não consegui perguntar» para dizer a coisa
+/// certa — «crie um» num caso, «este CLI não tem convidados» no outro.
+#[tauri::command]
+async fn dlx_machine_status() -> Result<machine::State, String> {
+    match cli::exec(&["machine".into(), "status".into()]).await {
+        Ok(r) if r.ok => Ok(machine::State { guest: machine::parse_status(&r.stdout), problem: None }),
+        // Sem `machine` no CLI (Linux/Windows) ou sem convidado: o cliente
+        // responde pelo stderr e sai mal. Nos dois casos não há convidado; o
+        // que muda é se vale a pena explicar.
+        Ok(r) => Ok(machine::State {
+            guest: None,
+            problem: (!r.stderr.trim().is_empty()).then(|| r.stderr.trim().to_string()),
+        }),
+        Err(e) => Ok(machine::State { guest: None, problem: Some(e) }),
+    }
 }
 
 /// Liga ou desliga o socket Docker deste Mac (ver `docker.rs`).
@@ -365,6 +386,7 @@ pub fn run() {
             dlx_forward_sync,
             dlx_docker_bridge,
             dlx_docker_state,
+            dlx_machine_status,
             dlx_json,
             dlx_run,
             dlx_login,

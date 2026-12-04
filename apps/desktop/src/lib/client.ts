@@ -2,6 +2,7 @@ import type {
   BackupRow, CliResult, ClusterRow, ComposeService, DashSummary, DoctorItem, EngineEvent, ImageRow, K8sNode, K8sPod, NetDiagnoseFinding, NetworkRow, ProviderReport, PodCreateInput, ContainerCreateInput, RiskLevel, SecretReveal, SecretRow, StackPlanRow, SystemMetrics, SystemResources, VmCreateInput, VmDetail, VmSnapshot, VolumeRow, WorkloadRow,
   ForwardState,
   DockerBridgeState,
+  MachineState,
 } from "./types";
 import type { EngineInfo } from "./engine";
 import type { Argv } from "./cli";
@@ -70,6 +71,9 @@ export interface DelonixClient {
   // convidado faltar — devolve o estado desligado com o problema escrito.
   dockerBridge(enable: boolean): Promise<DockerBridgeState>;
   dockerState(): Promise<DockerBridgeState>;
+  // O convidado Linux onde o motor corre (só macOS). Nunca lança por não
+  // haver convidado — isso é um estado, não um erro.
+  machineStatus(): Promise<MachineState>;
   doctor(): Promise<DoctorItem[]>;
   // --- Camada declarativa (§E) --------------------------------------------
   // Stacks: leitura estruturada de `stack plan -o json` (o que um apply faria).

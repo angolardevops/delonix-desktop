@@ -12,6 +12,7 @@ import type {
   BackupRow, CapabilityLabel, CapabilityRow, CliResult, ClusterRow, ComposeService, DashRow, DashSummary, DoctorItem, EngineEvent, ImageRow, K8sNode, K8sPod, NetDiagnoseFinding, NetworkRow, ProviderReport, PodCreateInput, ContainerCreateInput, ResourceAdvice, ResourceBottleneck, ResourceSeverity, RiskLevel, SecretReveal, SecretRow, StackPlanRow, SystemMetrics, SystemResources, VmCreateInput, VmDetail, VmSnapshot, VolumeRow, WorkloadRow,
   ForwardState,
   DockerBridgeState,
+  MachineState,
 } from "./types";
 
 type Obj = Record<string, unknown>;
@@ -723,6 +724,10 @@ export class TauriClient implements DelonixClient {
 
   async dockerBridge(enable: boolean): Promise<DockerBridgeState> {
     return await invoke<DockerBridgeState>("dlx_docker_bridge", { enable });
+  }
+
+  async machineStatus(): Promise<MachineState> {
+    return (await invoke<MachineState>("dlx_machine_status")) ?? { guest: null, problem: null };
   }
 
   async dockerState(): Promise<DockerBridgeState> {
