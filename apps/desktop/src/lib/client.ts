@@ -1,6 +1,7 @@
 import type {
   BackupRow, CliResult, ClusterRow, ComposeService, DashSummary, DoctorItem, EngineEvent, ImageRow, K8sNode, K8sPod, NetDiagnoseFinding, NetworkRow, ProviderReport, PodCreateInput, ContainerCreateInput, RiskLevel, SecretReveal, SecretRow, StackPlanRow, SystemMetrics, SystemResources, VmCreateInput, VmDetail, VmSnapshot, VolumeRow, WorkloadRow,
   ForwardState,
+  DockerBridgeState,
 } from "./types";
 import type { EngineInfo } from "./engine";
 import type { Argv } from "./cli";
@@ -65,6 +66,10 @@ export interface DelonixClient {
   // estado. Idempotente: chamar duas vezes não mexe em nada. Fora do macOS
   // devolve um estado vazio em vez de falhar.
   forwards(): Promise<ForwardState>;
+  // Socket Docker deste Mac: liga/desliga e lê o estado. Nunca lança por o
+  // convidado faltar — devolve o estado desligado com o problema escrito.
+  dockerBridge(enable: boolean): Promise<DockerBridgeState>;
+  dockerState(): Promise<DockerBridgeState>;
   doctor(): Promise<DoctorItem[]>;
   // --- Camada declarativa (§E) --------------------------------------------
   // Stacks: leitura estruturada de `stack plan -o json` (o que um apply faria).

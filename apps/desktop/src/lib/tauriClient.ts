@@ -11,6 +11,7 @@ import { parseSecretInspect } from "./secrets";
 import type {
   BackupRow, CapabilityLabel, CapabilityRow, CliResult, ClusterRow, ComposeService, DashRow, DashSummary, DoctorItem, EngineEvent, ImageRow, K8sNode, K8sPod, NetDiagnoseFinding, NetworkRow, ProviderReport, PodCreateInput, ContainerCreateInput, ResourceAdvice, ResourceBottleneck, ResourceSeverity, RiskLevel, SecretReveal, SecretRow, StackPlanRow, SystemMetrics, SystemResources, VmCreateInput, VmDetail, VmSnapshot, VolumeRow, WorkloadRow,
   ForwardState,
+  DockerBridgeState,
 } from "./types";
 
 type Obj = Record<string, unknown>;
@@ -718,6 +719,14 @@ export class TauriClient implements DelonixClient {
     const r = await invoke<CliResult>("dlx_run", { args: cmd.backupsLs(from), confirm: false });
     if (!r.ok) throw new Error(r.stderr.trim() || `backup ls saiu com código ${r.code}`);
     return parseBackupTable(r.stdout);
+  }
+
+  async dockerBridge(enable: boolean): Promise<DockerBridgeState> {
+    return await invoke<DockerBridgeState>("dlx_docker_bridge", { enable });
+  }
+
+  async dockerState(): Promise<DockerBridgeState> {
+    return await invoke<DockerBridgeState>("dlx_docker_state");
   }
 
   async forwards(): Promise<ForwardState> {
