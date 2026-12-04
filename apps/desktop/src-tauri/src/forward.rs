@@ -70,23 +70,11 @@ pub struct Skip {
 
 /// O endereço do convidado, lido do texto de `delonix machine status`.
 ///
-/// Não há saída de máquina (`-o json` é recusado pelo `machine status` e pelo
-/// `machine ls`, medido), por isso lê-se a linha `Address:`. Só devolve algo se
-/// o convidado estiver a correr: um endereço de um convidado em baixo é um
-/// alvo que não atende, e um proxy para lá seria pior que nenhum.
+/// Delega no `machine.rs`, que é o DONO do formato. Isto já teve uma leitura
+/// própria do mesmo texto, e dois leitores do mesmo formato são dois sítios
+/// para divergirem no dia em que o motor mudar uma linha.
 pub fn guest_address(status: &str) -> Option<IpAddr> {
-    let mut running = false;
-    let mut addr = None;
-    for line in status.lines() {
-        let (k, v) = line.split_once(':')?;
-        let (k, v) = (k.trim(), v.trim());
-        match k {
-            "State" => running = v.eq_ignore_ascii_case("running"),
-            "Address" => addr = v.parse::<IpAddr>().ok(),
-            _ => {}
-        }
-    }
-    if running { addr } else { None }
+    crate::machine::running_address(status)
 }
 
 /// Uma publicação, como a coluna do `ps` a escreve.

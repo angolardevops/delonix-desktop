@@ -395,6 +395,15 @@ export class MockClient implements DelonixClient {
   // recusa que ensina, e uma lista só com sucessos esconde o caso comum (o
   // default do motor publica no loopback do convidado).
   // O duplo local alterna de verdade, para o interruptor ter os dois estados.
+  // O duplo local finge um convidado a correr, para a secção ter conteúdo.
+  machineStatus = () => wait({
+    guest: {
+      name: "default", running: true, cpus: "5", memory: "4.0 GiB", disk: "60.0 GiB",
+      image: "debian-13-genericcloud-arm64.raw", address: "192.168.64.6",
+      provisioned: true, engine: "delonix 0.2.1 (duplo local)", console: "/dev/null",
+    },
+    problem: null,
+  });
   dockerOn = false;
   dockerBridge = (enable: boolean) => {
     this.dockerOn = enable;
