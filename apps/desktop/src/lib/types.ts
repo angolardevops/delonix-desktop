@@ -1,3 +1,4 @@
+import type { GpuChoice } from "./gpu";
 // Tipos que espelham o JSON do CLI (ADR-0005 do delonix-runtime).
 // Fonte: bins/delonix-runtime-bin/src/cmd/workload.rs (WorkloadRow),
 // crates/contexts/delonix-compute/src/capability.rs (CapabilityState).
@@ -325,6 +326,10 @@ export interface ContainerCreateInput {
   cpus: string; // "2" / "0.5"
   restart: string; // unless-stopped | always | on-failure | no
   logCri: boolean;
+  // GPU por CDI. Vai no `ContainerSpec.devices` do contrato (campo 17, «CDI
+  // names or host device paths») — ver lib/gpu.ts para o porquê de só haver
+  // uma escolha além de «nenhuma».
+  gpus?: GpuChoice;
 }
 
 // Uma linha de `cluster ls` (TEXTO — não há `-o json` no 5.1.1). Colunas reais:

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { type GpuChoice, gpuFlag, gpuState } from "../lib/gpu";
 import { useApp } from "../app/context";
 import { Icon } from "../components/Icon";
 import { Chip, ErrorNote, PageHead } from "../components/ui";
@@ -37,6 +38,10 @@ export function CreateWorkload() {
   // `container logs --timestamps` (carimbos por linha) funcione depois no
   // explorador de Logs. Sem isto, o engine grava bytes crus sem carimbo.
   const [logCri, setLogCri] = useState(true);
+  // GPU por CDI. Ver lib/gpu.ts: o estado vem do catálogo do motor, e o
+  // controlo mostra-se mesmo quando o anfitrião não serve — esconder ensina
+  // que a capacidade não existe.
+  const [gpus, setGpus] = useState<GpuChoice>("none");
 
   // Campos do VmSpec (contrato node.v1). Memória/disco em GiB no formulário.
   const [vmName, setVmName] = useState("fedora-ci");
@@ -79,18 +84,19 @@ export function CreateWorkload() {
     setErr(null);
     setBusy(true);
     void client
-      .containerCreate({ name, image, env, volumes, ports, network, memory, cpus, restart, logCri })
+      .containerCreate({ name, image, env, volumes, ports, network, memory, cpus, restart, logCri, gpus })
       .then(() => go({ name: "workload", id: name }))
       .catch((e) => setErr(String(e)))
       .finally(() => setBusy(false));
   };
 
   const split = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-  const argv = cmd.run({ name, image, ports: split(ports), env: split(env), volumes: split(volumes), memory, cpus, restart, logCri });
+  const argv = cmd.run({ name, image, ports: split(ports), env: split(env), volumes: split(volumes), memory, cpus, restart, logCri, gpus: gpuFlag(gpus) });
 
   // O estado de cada tipo vem do catálogo de capacidades, não de texto fixo.
   const compute = providers.filter((p) => p.kind === "compute");
   const vmState = compute.flatMap((p) => p.capabilities).find((c) => c.name === "vm.create")?.state;
+  const gpu = gpuState(providers);
   const kindChip = (k: Kind) =>
     k === "vm"
       ? vmState === "supported" ? <Chip tone="ok" dot>Funciona</Chip> : <Chip tone="warn" dot>Ver capacidades</Chip>
@@ -224,6 +230,32 @@ export function CreateWorkload() {
                   Portas publicadas pelo <span className="mono">node.v1</span> (slirp próprio do container, rootless). Formato <span className="mono">[ip:]host:contentor[/udp]</span> — ex.: <span className="mono">127.0.0.1:18080:80</span>.
                 </p>
               )}
+              {/* GPU. Aparece SEMPRE: quando o anfitrião não a serve, o que
+                  muda é o estado e a razão — dita pelo MOTOR, não por nós.
+                  Esconder ensinaria que a app não sabe expor GPUs. */}
+              <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, color: "var(--mut)" }}>
+                GPU
+                <select
+                  className="input mono"
+                  value={gpus}
+                  disabled={!gpu.usable}
+                  onChange={(e) => setGpus(e.target.value as GpuChoice)}
+                >
+                  <option value="none">Nenhuma</option>
+                  <option value="nvidia">NVIDIA (CDI)</option>
+                </select>
+                {gpu.state === null ? (
+                  <span style={{ fontSize: 12, color: "var(--tx2)" }}>A ler o catálogo de capacidades…</span>
+                ) : !gpu.usable ? (
+                  <span style={{ fontSize: 12, color: "var(--warn)" }}>
+                    Este anfitrião não a serve: {gpu.reason || "sem razão dada pelo motor"}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 12, color: "var(--tx2)" }}>
+                    Vai como <span className="mono">nvidia.com/gpu=all</span> no <span className="mono">devices</span> do contrato.
+                  </span>
+                )}
+              </label>
               <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--tx)" }}>
                 <input type="checkbox" checked={logCri} onChange={(e) => setLogCri(e.target.checked)} style={{ marginTop: 2 }} />
                 <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
