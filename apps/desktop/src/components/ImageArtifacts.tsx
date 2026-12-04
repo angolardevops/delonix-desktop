@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "../app/context";
 import { cmd, type Argv } from "../lib/cli";
 import { nativeDialogsAvailable, pickDirectory, pickFile, pickSavePath } from "../lib/native";
 import { saveTextViaDialog } from "../lib/fsx";
-import { parseHistory, parseScanSummary, scanTotal, SCAN_UPDATE_HINT, type ScanSummary } from "../lib/build";
+import { parseHistory, parseImageArch, parseScanSummary, scanTotal, SCAN_UPDATE_HINT, type ScanSummary } from "../lib/build";
 import type { LayerRow } from "../lib/build";
 import { Icon } from "./Icon";
 import { Chip, CliHint } from "./ui";
@@ -44,6 +44,37 @@ export function ImageArtifacts({ image }: { image: string }) {
   const [pushTarget, setPushTarget] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const native = nativeDialogsAvailable();
+
+  // Arquitectura da imagem. NÃO vem da lista: o contrato declara
+  // `Image.architecture` e devolve-o vazio neste motor (medido no 0.2.1, nas
+  // três imagens do convidado), enquanto o `image inspect` lê o
+  // `config.architecture` do registo. Uma leitura só, à abertura — não é
+  // sondada, porque a arquitectura de uma imagem não muda.
+  const [arch, setArch] = useState<string | null>(null);
+  const [archErr, setArchErr] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    setArch(null);
+    setArchErr(null);
+    void client
+      .readText(cmd.imageInspect(image))
+      .then((r) => {
+        if (!vivo) return;
+        if (!r.ok) {
+          setArchErr(r.stderr.trim() || `saiu com código ${r.code}`);
+          return;
+        }
+        // Silêncio do motor (campo ausente ou vazio) fica SEM crachá: a app não
+        // afirma uma arquitectura que ninguém disse.
+        setArch(parseImageArch(r.stdout));
+      })
+      .catch((e) => {
+        if (vivo) setArchErr(String(e));
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [client, image]);
 
   // Corre um comando de LEITURA (texto) e guarda o resultado no painel.
   const read = async (kind: OutKind, title: string, argv: Argv) => {
@@ -144,6 +175,17 @@ export function ImageArtifacts({ image }: { image: string }) {
       <section className="section">
         <h2>Imagem</h2>
         <p className="mono" style={{ margin: 0, color: "var(--tx)", fontWeight: 500, wordBreak: "break-all" }}>{image}</p>
+        {(arch || archErr) && (
+          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+            {arch ? (
+              <Chip tone="inf" title={`delonix image inspect ${image} → config.architecture`}>
+                {arch}
+              </Chip>
+            ) : (
+              <Chip tone="neu" title={archErr ?? undefined}>arquitectura: não foi possível ler</Chip>
+            )}
+          </div>
+        )}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
           <button className="btn" type="button" onClick={doRun}><Icon name="play" size={13} /> Correr</button>
           <button className="btn" type="button" onClick={() => go({ name: "images" })}><Icon name="images" size={13} /> Ver em Imagens</button>

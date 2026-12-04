@@ -107,6 +107,14 @@ const RULES: &[(&[&str], Risk)] = &[
     (&["image", "sbom"], Risk::Read),
     (&["image", "history"], Risk::Read),
     (&["image", "verify"], Risk::Read),
+    // `image inspect` é a ÚNICA porta para a arquitectura de uma imagem neste
+    // motor, e isso foi medido (0.2.1, 2026-12-04): o contrato declara
+    // `Image.architecture` (campo 6) e devolve `""` nas três imagens do
+    // convidado, enquanto o registo em disco tem `config.architecture: "arm64"`
+    // em todas — o servidor não lê o campo. Imprime um ARRAY JSON por omissão
+    // (não tem `-o json`, confirmado por `image inspect --help`), é leitura
+    // pura e rápida, por isso não entra na lista de tempo-limite longo.
+    (&["image", "inspect"], Risk::Read),
     // O convidado macOS. `machine status` é uma leitura pura e é a ÚNICA porta
     // para o endereço do convidado: nem ele nem o `machine ls` aceitam
     // `-o json` (medido — respondem `unexpected argument '-o'`), por isso a app
@@ -588,6 +596,22 @@ mod tests {
         assert!(!classify(&v("system resources -o json")).unwrap().requires_confirm());
         // `system setup` (delega controladores — privilegiado) continua FORA.
         assert_eq!(classify(&v("system setup --delegate")), None);
+    }
+
+    #[test]
+    fn image_inspect_is_a_read_and_needs_no_confirmation() {
+        // Sem esta regra o pedido é RECUSADO (o `classify` é fail-closed: um
+        // prefixo fora da tabela devolve None e o `lib.rs` responde "comando
+        // não permitido na app"), e é por aí que o teste fica vermelho se a
+        // linha sair da tabela.
+        assert_eq!(classify(&v("image inspect alpine:latest")), Some(Risk::Read));
+        assert!(!classify(&v("image inspect alpine:latest"))
+            .unwrap()
+            .requires_confirm());
+        // E é LEITURA, não um verbo de escrita disfarçado: nada no prefixo
+        // `image inspect` muta estado, por isso corre sem confirmação, como o
+        // `network inspect` e o `secret inspect` já corriam.
+        assert!(timeout_for(&v("image inspect alpine:latest")).as_secs() <= 120);
     }
 
     #[test]

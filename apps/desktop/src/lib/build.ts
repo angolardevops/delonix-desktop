@@ -100,6 +100,35 @@ export function parseHistory(stdout: string): LayerRow[] {
 
 // --- Histórico de builds da sessão -----------------------------------------
 // Estado de um build: a construir, concluído (imagem produzida) ou falhado.
+// --- Arquitectura de uma imagem ---------------------------------------------
+// MEDIDO no engine 0.2.1 (2026-12-04): o contrato `delonix.node.v1` declara
+// `Image.architecture` (campo 6) e devolve `""` em TODAS as imagens, enquanto o
+// registo em disco guarda `config.architecture` ("arm64" nas três do convidado).
+// Por isso a arquitectura não vem da lista (que corre pelo contrato) mas de um
+// `delonix image inspect <ref>`, que imprime um array JSON com esse campo.
+//
+// Devolve o valor tal como o motor o diz — nunca compõe "linux/<arch>": o
+// `config.os` vem NULO no registo, e o contrato também não o preenche, logo
+// afirmar o sistema operativo seria inventá-lo. Devolve null quando o motor não
+// o disse (JSON inválido, array vazio, campo ausente ou vazio), para que a UI
+// não mostre um crachá em branco.
+export function parseImageArch(stdout: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const first = Array.isArray(parsed) ? parsed[0] : parsed;
+  if (!first || typeof first !== "object") return null;
+  const cfg = (first as { config?: unknown }).config;
+  if (!cfg || typeof cfg !== "object") return null;
+  const arch = (cfg as { architecture?: unknown }).architecture;
+  if (typeof arch !== "string") return null;
+  const t = arch.trim();
+  return t.length > 0 ? t : null;
+}
+
 export type BuildState = "building" | "ok" | "fail";
 
 export interface BuildRecord {
