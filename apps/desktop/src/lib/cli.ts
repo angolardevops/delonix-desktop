@@ -130,6 +130,11 @@ export const cmd = {
   imageSbom: (image: string): Argv => ["image", "sbom", image],
   // history: camadas da imagem (digest + tamanho), da base ao topo.
   imageHistory: (image: string): Argv => ["image", "history", image],
+  // Detalhe completo de uma imagem. É a única porta para a ARQUITECTURA neste
+  // motor: o contrato declara `Image.architecture` e devolve-o vazio (medido no
+  // 0.2.1), enquanto o `inspect` lê o `config.architecture` do registo. Imprime
+  // um array JSON por omissão — não leva `-o json`, que ele não aceita.
+  imageInspect: (image: string): Argv => ["image", "inspect", image],
   // verify: confere a assinatura cosign de uma imagem local contra a chave
   // pública PEM (ambos posicionais: IMAGE PEM).
   imageVerify: (image: string, pem: string): Argv => ["image", "verify", image, pem],

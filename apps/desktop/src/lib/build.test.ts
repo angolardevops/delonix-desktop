@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILD_HISTORY_CAP, BUILD_HISTORY_KEY, fmtDuration, loadBuildHistory, parseHistory,
-  parseScanSummary, saveBuildHistory, scanTotal, scanUsesPlaceholderDb, type BuildRecord,
+  parseImageArch, parseScanSummary, saveBuildHistory, scanTotal, scanUsesPlaceholderDb,
+  type BuildRecord,
 } from "./build";
 
 // Saída real de `delonix image scan alpine:3.20` (5.1.1): a linha de contagens
@@ -149,5 +150,75 @@ describe("persistência do histórico de builds", () => {
     expect(loadBuildHistory(s)).toEqual([]);
     s.setItem(BUILD_HISTORY_KEY, JSON.stringify([{ id: 1, nonsense: true }]));
     expect(loadBuildHistory(s)).toEqual([]); // entradas sem a forma esperada são descartadas
+  });
+});
+
+describe("parseImageArch", () => {
+  // A saída REAL do convidado (engine 0.2.1, arm64), copiada verbatim de
+  // `delonix image inspect alpine:latest` — não uma amostra inventada.
+  const real = `[
+  {
+    "id": "sha256:abbc135a7d3909a5eb6a56aac4c769cf15be025e3c9e226b8660f2b2b378158b",
+    "repo_tags": [
+      "alpine:latest",
+      "alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+    ],
+    "layers": [
+      "sha256:b90627b8f4292fd3cb63f0f27f0b11c37f04ba88ef3b78d4948ea0ace18c85e9"
+    ],
+    "config": {
+      "cmd": [
+        "/bin/sh"
+      ],
+      "entrypoint": [],
+      "env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      ],
+      "cpus": null,
+      "memory": null,
+      "security": [],
+      "healthcheck": null,
+      "exposed_ports": [],
+      "user": "",
+      "working_dir": "/",
+      "architecture": "arm64"
+    },
+    "created_unix": 1796052553
+  }
+]`;
+
+  it("lê a arquitectura da saída real do motor", () => {
+    expect(parseImageArch(real)).toBe("arm64");
+  });
+
+  it("não compõe linux/<arch> — o motor não diz o sistema operativo", () => {
+    // O `config.os` vem NULO no registo em disco e o contrato devolve-o vazio,
+    // por isso o valor tem de ser só a arquitectura. Se alguém o prefixar, isto
+    // fica vermelho.
+    expect(parseImageArch(real)).not.toContain("/");
+  });
+
+  it("devolve null quando o motor não disse a arquitectura", () => {
+    // É o caso do CONTRATO, medido: o campo existe e vem vazio.
+    expect(parseImageArch('[{"config":{"architecture":""}}]')).toBeNull();
+    expect(parseImageArch('[{"config":{"architecture":"   "}}]')).toBeNull();
+    expect(parseImageArch('[{"config":{}}]')).toBeNull();
+    expect(parseImageArch('[{"config":null}]')).toBeNull();
+    expect(parseImageArch('[{}]')).toBeNull();
+    expect(parseImageArch("[]")).toBeNull();
+  });
+
+  it("não explode com saída que não é o array esperado", () => {
+    expect(parseImageArch("")).toBeNull();
+    expect(parseImageArch("isto não é JSON")).toBeNull();
+    expect(parseImageArch("null")).toBeNull();
+    expect(parseImageArch('"uma string"')).toBeNull();
+    // Um objeto único em vez do array continua a ser lido (defensivo).
+    expect(parseImageArch('{"config":{"architecture":"amd64"}}')).toBe("amd64");
+  });
+
+  it("não inventa um tipo que o motor não tem", () => {
+    // Um `architecture` numérico não é uma arquitectura.
+    expect(parseImageArch('[{"config":{"architecture":42}}]')).toBeNull();
   });
 });
