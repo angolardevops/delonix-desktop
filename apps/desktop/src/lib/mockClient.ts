@@ -394,6 +394,21 @@ export class MockClient implements DelonixClient {
   // para que a secção do localhost tenha os DOIS lados sem enganar ninguém: é a
   // recusa que ensina, e uma lista só com sucessos esconde o caso comum (o
   // default do motor publica no loopback do convidado).
+  // O duplo local alterna de verdade, para o interruptor ter os dois estados.
+  dockerOn = false;
+  dockerBridge = (enable: boolean) => {
+    this.dockerOn = enable;
+    return wait({
+      on: enable,
+      docker_host: enable ? "unix:///Users/alguem/.delonix/docker.sock" : null,
+      problem: null,
+    });
+  };
+  dockerState = () => wait({
+    on: this.dockerOn,
+    docker_host: this.dockerOn ? "unix:///Users/alguem/.delonix/docker.sock" : null,
+    problem: null,
+  });
   forwards = () => wait({
     guest: "192.168.64.6",
     open: [{ port: 8080, container: "loja-web", container_port: 80 }],

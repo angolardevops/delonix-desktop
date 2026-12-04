@@ -1,4 +1,5 @@
 mod cli;
+mod docker;
 mod exec;
 mod forward;
 pub mod grpc;
@@ -79,6 +80,83 @@ async fn dlx_forward_sync(
     let (wants, mut skipped) = forward::plan(&listed);
     skipped.extend(forwards.reconcile(guest, &wants).await);
     Ok(forward::State { guest: Some(guest.to_string()), open: forwards.open(), skipped })
+}
+
+/// Liga ou desliga o socket Docker deste Mac (ver `docker.rs`).
+///
+/// O frontend só pode dizer SIM ou NÃO: a linha que corre no convidado é
+/// FIXA, construída aqui em Rust (`docker::ensure_server_cmd`,
+/// `docker::relay_cmd`), e nenhuma string vinda da UI lhe chega. Por isso não
+/// passa pela tabela de risco do `cli.rs` — essa governa o que o frontend pode
+/// PEDIR, e aqui não pede nada, escolhe um interruptor.
+///
+/// Falha com a RAZÃO em vez de um socket que não atende: sem convidado, sem
+/// `socat` lá dentro, ou com o servidor a não subir, devolve o estado desligado
+/// com o problema escrito.
+#[tauri::command]
+async fn dlx_docker_bridge(
+    enable: bool,
+    bridge: tauri::State<'_, docker::Bridge>,
+) -> Result<docker::State, String> {
+    if !enable {
+        bridge.off();
+        return Ok(bridge.state());
+    }
+    let bin = cli::bin();
+    let run = |script: &'static str| {
+        let bin = bin.clone();
+        async move {
+            tokio::process::Command::new(&bin)
+                .args(["machine", "ssh", "--", "sh", "-lc", script])
+                .output()
+                .await
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        }
+    };
+
+    let probe = match run(docker::probe_socat_cmd()).await {
+        Ok(o) => o,
+        Err(e) => {
+            return Ok(docker::State {
+                problem: Some(format!("não cheguei ao convidado: {e}")),
+                ..Default::default()
+            })
+        }
+    };
+    if !docker::guest_has_socat(&probe) {
+        return Ok(docker::State {
+            problem: Some("o convidado não tem `socat` — instale-o lá (`apt install socat`)".into()),
+            ..Default::default()
+        });
+    }
+
+    let ensure = docker::ensure_server_cmd();
+    let out = tokio::process::Command::new(&bin)
+        .args(["machine", "ssh", "--", "sh", "-lc", &ensure])
+        .output()
+        .await
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    if !docker::server_is_up(&out) {
+        return Ok(docker::State {
+            problem: Some(format!("o `serve docker-api` não subiu no convidado: {}", out.trim())),
+            ..Default::default()
+        });
+    }
+
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return Ok(docker::State { problem: Some("sem $HOME neste processo".into()), ..Default::default() });
+    };
+    match bridge.on(docker::mac_socket_path(&home), bin).await {
+        Ok(s) => Ok(s),
+        Err(e) => Ok(docker::State { problem: Some(e), ..Default::default() }),
+    }
+}
+
+/// O estado do socket Docker, sem o ligar nem desligar.
+#[tauri::command]
+fn dlx_docker_state(bridge: tauri::State<'_, docker::Bridge>) -> docker::State {
+    bridge.state()
 }
 
 /// Execução de uma ação. Disruptivas e destrutivas exigem `confirm = true`,
@@ -275,6 +353,7 @@ pub fn run() {
         // amplo (read-only) vive em capabilities/default.json; a escrita NÃO
         // passa por aqui (ver `dlx_save_text`).
         .plugin(tauri_plugin_fs::init())
+        .manage(docker::Bridge::default())
         .manage(forward::Forwards::default())
         .manage(stream::Streams::default())
         .manage(stream::NodeLogs::default())
@@ -284,6 +363,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dlx_platform,
             dlx_forward_sync,
+            dlx_docker_bridge,
+            dlx_docker_state,
             dlx_json,
             dlx_run,
             dlx_login,

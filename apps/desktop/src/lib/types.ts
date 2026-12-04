@@ -142,6 +142,17 @@ export interface WorkloadRow {
   namespace: string;
 }
 
+// --- Socket Docker deste Mac -----------------------------------------------
+// O motor serve uma FATIA da Docker Engine API (21 rotas; 7 recusadas pelo
+// nome). A app põe-na num socket unix 0600 aqui, para que o `docker`, o
+// `compose` e os Testcontainers de quem já os tem continuem a funcionar.
+// Opt-in, e vive enquanto a app estiver aberta — não persiste.
+export interface DockerBridgeState {
+  on: boolean;
+  docker_host: string | null; // o que se cola no ambiente, quando está ligado
+  problem: string | null; // a razão, quando o pedido falhou
+}
+
 // --- Portas no localhost do Mac ---------------------------------------------
 // No macOS o motor corre num convidado Linux e uma porta publicada é publicada
 // LÁ. A app abre um proxy TCP por porta para dar o contrato que as pessoas têm

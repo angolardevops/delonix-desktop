@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../app/context";
 import { Chip, CliHint, PageHead, Planned } from "../components/ui";
 import { cmd } from "../lib/cli";
+import type { DockerBridgeState } from "../lib/types";
 
 type Section = "general" | "resources" | "ai";
 
@@ -46,7 +47,62 @@ function General() {
           <dt>Variável</dt><dd className="mono">DELONIX_BIN · DELONIX_ROOT</dd>
         </dl>
       </div>
+      <SocketDocker />
     </>
+  );
+}
+
+// O socket Docker deste Mac. Opt-in: um socket Docker é controlo TOTAL do
+// motor — quem o lê cria, corre e remove workloads. Nasce 0600, como o do
+// Docker Desktop, mas ligá-lo sem ninguém pedir não é decisão da app.
+function SocketDocker() {
+  const { client, toast } = useApp();
+  const [st, setSt] = useState<DockerBridgeState>({ on: false, docker_host: null, problem: null });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void client.dockerState().then(setSt).catch(() => {}); }, [client]);
+
+  const alternar = async () => {
+    setBusy(true);
+    try {
+      const r = await client.dockerBridge(!st.on);
+      setSt(r);
+      if (r.problem) toast(r.problem, false);
+      else toast(r.on ? "Socket Docker ligado" : "Socket Docker desligado", true);
+    } catch (e) {
+      setSt({ on: false, docker_host: null, problem: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="section" style={{ padding: "14px 32px" }}>
+      <h2>Socket Docker deste Mac</h2>
+      <p style={{ margin: "0 0 8px", color: "var(--tx2)" }}>
+        Põe a fatia da Docker Engine API que o motor serve num socket unix aqui, para o
+        <span className="mono"> docker</span>, o <span className="mono">compose</span> e os
+        Testcontainers que já tem continuarem a funcionar. São <strong>21 rotas</strong>; as
+        outras <strong>7</strong> respondem 404 <em>pelo nome</em>, nunca um sucesso calado.
+      </p>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+        <button className={st.on ? "btn" : "btn pri"} type="button" disabled={busy} onClick={() => void alternar()}>
+          {busy ? "…" : st.on ? "Desligar" : "Ligar"}
+        </button>
+        {st.on ? <Chip tone="ok" dot>a atender</Chip> : <Chip tone="neu">desligado</Chip>}
+        <span className="muted" style={{ fontSize: 12 }}>fica ligado enquanto a app estiver aberta — não persiste</span>
+      </div>
+      {st.docker_host && <pre className="code">export DOCKER_HOST={st.docker_host}</pre>}
+      {st.on && (
+        <p className="muted" style={{ margin: "0 0 8px", fontSize: 12 }}>
+          Desligar fecha o socket DESTE Mac. O <span className="mono">serve docker-api</span> fica
+          de pé no convidado, onde só é alcançável de dentro — por isso voltar a ligar é imediato.
+        </p>
+      )}
+      {st.problem && (
+        <p className="mono" style={{ margin: 0, fontSize: 12, color: "var(--bad)" }}>{st.problem}</p>
+      )}
+      <CliHint argv={["serve", "docker-api", "--matrix"]} compact />
+    </div>
   );
 }
 
