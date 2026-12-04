@@ -1,5 +1,6 @@
 import type {
   BackupRow, CliResult, ClusterRow, ComposeService, DashSummary, DoctorItem, EngineEvent, ImageRow, K8sNode, K8sPod, NetDiagnoseFinding, NetworkRow, ProviderReport, PodCreateInput, ContainerCreateInput, RiskLevel, SecretReveal, SecretRow, StackPlanRow, SystemMetrics, SystemResources, VmCreateInput, VmDetail, VmSnapshot, VolumeRow, WorkloadRow,
+  ForwardState,
 } from "./types";
 import type { EngineInfo } from "./engine";
 import type { Argv } from "./cli";
@@ -60,6 +61,10 @@ export interface DelonixClient {
   // Backups (§E): arquivos no diretório `from` (default: diretório atual do engine).
   backups(from?: string): Promise<BackupRow[]>;
   providers(): Promise<ProviderReport[]>;
+  // Reencaminha as portas publicadas para o `localhost` do Mac e devolve o
+  // estado. Idempotente: chamar duas vezes não mexe em nada. Fora do macOS
+  // devolve um estado vazio em vez de falhar.
+  forwards(): Promise<ForwardState>;
   doctor(): Promise<DoctorItem[]>;
   // --- Camada declarativa (§E) --------------------------------------------
   // Stacks: leitura estruturada de `stack plan -o json` (o que um apply faria).
