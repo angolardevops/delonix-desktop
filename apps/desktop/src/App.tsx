@@ -203,6 +203,14 @@ export default function App() {
   // contexto para a StatusBar/ContextPicker.
   const engine = useResource(["engine"], () => client.engine(), 0).data;
 
+  // O reencaminhamento das portas publicadas para o `localhost` deste Mac vive
+  // AQUI, no shell, e não num ecrã: a chamada é a passagem de reconciliação
+  // (abre o que falta, fecha o que sobra), por isso tem de correr onde quer
+  // que a pessoa esteja. Montada num ecrã, um container criado enquanto se
+  // está nas Imagens nunca ficaria alcançável. A Visão geral lê a MESMA chave
+  // e por isso partilha este sondador, não cria um segundo.
+  useResource("forwards", () => client.forwards(), 5000);
+
   const ctx: AppCtx = { client, engine: engine ?? null, route, go: setRoute, openDock, openPalette: () => setPalette(true), act, actRun, history, sidebarCollapsed, toggleSidebar, toast: notifyToast, namespace, setNamespace };
 
   const screen = (() => {

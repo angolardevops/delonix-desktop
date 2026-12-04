@@ -142,6 +142,19 @@ export interface WorkloadRow {
   namespace: string;
 }
 
+// --- Portas no localhost do Mac ---------------------------------------------
+// No macOS o motor corre num convidado Linux e uma porta publicada é publicada
+// LÁ. A app abre um proxy TCP por porta para dar o contrato que as pessoas têm
+// nos dedos (`localhost:<porta>`). Fora do macOS não há convidado e o estado
+// vem vazio — o motor é local e a porta já está onde devia.
+export interface ForwardOpen { port: number; container: string; container_port: number }
+export interface ForwardSkip { container: string; spec: string; reason: string }
+export interface ForwardState {
+  guest: string | null; // endereço do convidado, ou null quando não há
+  open: ForwardOpen[];
+  skipped: ForwardSkip[];
+}
+
 export interface ImageRow {
   ref: string; // repo_tags[0] na forma CURTA (sem docker.io/library/); "<none>:<none>" se sem tags
   tags: string[]; // todas as tags (curtas, deduplicadas) — a UI pode mostrar várias

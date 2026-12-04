@@ -115,6 +115,13 @@ const RULES: &[(&[&str], Risk)] = &[
     // (não tem `-o json`, confirmado por `image inspect --help`), é leitura
     // pura e rápida, por isso não entra na lista de tempo-limite longo.
     (&["image", "inspect"], Risk::Read),
+    // O convidado macOS. `machine status` é uma leitura pura e é a ÚNICA porta
+    // para o endereço do convidado: nem ele nem o `machine ls` aceitam
+    // `-o json` (medido — respondem `unexpected argument '-o'`), por isso a app
+    // lê a linha `Address:` do texto. Fora do macOS este prefixo não existe no
+    // CLI e a chamada falha, que é o que faz o reencaminhamento desligar-se
+    // sozinho onde não é preciso.
+    (&["machine", "status"], Risk::Read),
     (&["volume", "ls"], Risk::Read),
     (&["network", "ls"], Risk::Read),
     // Redes (§8.6): detalhe de uma rede, bloco legível (membros com IP) e
