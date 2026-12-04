@@ -68,12 +68,12 @@
 
   /* Medidas da janela */
   --h-titlebar: 34px;
-  --w-sidebar: 232px;
+  --w-sidebar: 208px;       /* 232 era largo a mais para ícones de 16 */
   --w-sidebar-rail: 52px;   /* menu colapsado: só ícones */
   --w-subnav: 184px;        /* a 2.ª coluna: estreita, só leva rótulos curtos */
   --h-dock-bar: 30px;
   --h-statusbar: 24px;
-  --h-row: 34px;
+  --h-row: 38px;           /* respiro: o Podman Desktop usa 40 com ícones de 28 */
   --h-btn: 30px;
   --h-btn-sm: 24px;
 
