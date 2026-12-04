@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { gpuDevices } from "./gpu";
 import { listen } from "@tauri-apps/api/event";
 import type { ContainerStatsSample, DelonixClient, ExecMode, ExecSession, HostIdentity } from "./client";
 import { cmd, kubectl, type Argv } from "./cli";
@@ -1071,6 +1072,14 @@ export class TauriClient implements DelonixClient {
     const mode = restartMode(input.restart);
     if (mode) spec.restart = { mode };
     if (input.logCri) spec.log_format = "cri";
+
+    // GPU: `ContainerSpec.devices` (campo 17 do contrato, «CDI names or host
+    // device paths»). Medido contra o nó a sério a 2026-12-04 — o motor
+    // reconhece o nome e, sem spec CDI no anfitrião, recusa fail-closed com o
+    // comando que o resolve (DX-1902), em vez de criar um container que
+    // falharia depois dentro do CUDA.
+    const devices = gpuDevices(input.gpus ?? "none");
+    if (devices.length) spec.devices = devices;
 
     const body = { name: input.name.trim(), spec };
     const op = (await invoke<Obj>("node_container_create", { namespace: ns, body })) ?? {};
