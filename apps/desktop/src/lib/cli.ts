@@ -352,7 +352,7 @@ export const cmd = {
   // linha, como o kubelet/`crictl logs`). É o que torna `container logs
   // --timestamps` possível — o formato simples (default) são bytes crus, sem
   // carimbo. Confirmado por `container run --help` no 5.1.1 (`--log-cri`).
-  run: (o: { name: string; image: string; ports: string[]; env: string[]; volumes: string[]; memory?: string; cpus?: string; restart?: string; logCri?: boolean }): Argv => [
+  run: (o: { name: string; image: string; ports: string[]; env: string[]; volumes: string[]; memory?: string; cpus?: string; restart?: string; logCri?: boolean; gpus?: string }): Argv => [
     "container", "run", "-d", "--name", o.name,
     ...o.ports.flatMap((p) => ["-p", p]),
     ...o.env.flatMap((e) => ["-e", e]),
@@ -361,6 +361,7 @@ export const cmd = {
     ...(o.cpus ? ["--cpus", o.cpus] : []),
     ...(o.restart ? ["--restart", o.restart] : []),
     ...(o.logCri ? ["--log-cri"] : []),
+    ...(o.gpus ? ["--gpus", o.gpus] : []),
     o.image,
   ],
 };
