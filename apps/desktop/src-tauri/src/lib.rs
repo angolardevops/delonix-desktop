@@ -1,6 +1,8 @@
 mod cli;
 mod exec;
 pub mod grpc;
+#[cfg(target_os = "macos")]
+mod menu;
 mod node;
 mod stream;
 
@@ -137,7 +139,7 @@ pub fn run() {
         // e está medida: `set_decorations(true)` seguido de
         // `set_title_bar_style(Overlay)` no `setup()` dá uma barra nativa CLARA
         // por cima do cabeçalho escuro — o `Overlay` não pega. O motivo está na
-        // implementação: `Overlay` é `titlebar_transparent` + 
+        // implementação: `Overlay` é `titlebar_transparent` +
         // `fullsize_content_view`, e o `set_decorations` reescreve a máscara de
         // estilo da janela por cima disso. Na criação o Tauri aplica os três
         // juntos e o resultado é o certo.
@@ -149,6 +151,30 @@ pub fn run() {
         // construída em CI (ver as issues #18 e #19), e dizê-lo é melhor do que
         // deixar alguém descobri-lo.
         .setup(|_app| {
+            // O menu NATIVO (macOS). Substitui o que o Tauri cria por omissão
+            // — `File · Edit · View · Window · Help`, em inglês — pelos itens
+            // reais da app, e com ele o frontend deixa de desenhar o dele:
+            // passa a haver UM menu, na língua da app, onde um utilizador de
+            // Mac o procura. Ver src/menu.rs para o porquê de o `Editar` ser
+            // feito de itens predefinidos.
+            #[cfg(target_os = "macos")]
+            {
+                let h = _app.handle();
+                match menu::build(h) {
+                    Ok(m) => {
+                        if let Err(e) = _app.set_menu(m) {
+                            eprintln!("menu nativo: não ficou aplicado ({e})");
+                        }
+                    }
+                    // Um menu que não se monta não pode derrubar a app: o
+                    // frontend ainda desenha o dele quando não sabe a
+                    // plataforma, e perder o menu é menos mau do que não
+                    // arrancar. Mas DIZ-SE — um menu em falta em silêncio é um
+                    // Cmd+C que deixou de funcionar sem razão aparente.
+                    Err(e) => eprintln!("menu nativo: não foi montado ({e})"),
+                }
+                _app.on_menu_event(|app, ev| menu::on_event(app, ev.id().as_ref()));
+            }
             #[cfg(not(target_os = "macos"))]
             {
                 use tauri::Manager;
