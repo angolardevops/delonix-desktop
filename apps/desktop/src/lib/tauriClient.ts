@@ -213,19 +213,39 @@ const toVm = (o: Obj): VmDetail => {
 const DEFAULT_NS = "default";
 
 // `ContainerPhase` do contrato node.v1 → o texto de estado que a UI classifica
-// (runState em hooks.ts: "Running"/"Up …" → running; "Exited (N)" N≠0 → error).
-// O `(137)` em EXITED mantém o detetor de OOM da tela (chip "morto por OOM").
-const phaseToStatus = (status: Obj): string => {
+// (runState em hooks.ts).
+//
+// `EXITED` e `DEAD` eram desenhados com a MESMA palavra, «Exited», e um
+// `exit_code` ausente saía como `(?)`. Juntos davam `Exited (?) Crashed` —
+// duas coisas contraditórias no mesmo crachá, e um `(?)` que se lê como falha
+// da interface em vez de um facto. Medido no motor 0.2.1 (2026-12-04): o
+// contrato devolve `phase=DEAD, exit_code=None, reason='Crashed'`, ou seja
+// «Crashed» é palavra do MOTOR e está certa; «Exited» e `(?)` é que eram da
+// app.
+//
+// Agora: `DEAD` é `Dead`, que é o que o motor distingue de `Exited`; e um
+// código ausente usa a palavra do próprio motor (`unknown`, a que o
+// `container ps` escreve), nunca um ponto de interrogação.
+export const phaseToStatus = (status: Obj): string => {
   const phase = str(status, "phase");
   const code = pick(status, "exit_code");
   const reason = str(status, "reason");
+  // A cauda segue o estilo do próprio motor: com código, `(N) razão`
+  // (`Exited (0) Completed`); só com razão, `(razão)` — que é como o
+  // `container ps` escreve `Dead (OOMKilled)`. O código entra sempre que
+  // existe, qualquer que seja a fase, porque é o que mantém o `(137)` à
+  // vista do detetor de OOM onde o motor o der.
+  const temCodigo = code !== null && code !== undefined;
+  const cauda = temCodigo ? [`(${code})`, reason].filter(Boolean).join(" ") : reason ? `(${reason})` : "";
   switch (phase) {
     case "CONTAINER_PHASE_RUNNING": return "Running";
     case "CONTAINER_PHASE_CREATED": return "Created";
     case "CONTAINER_PHASE_PAUSED": return "Paused";
+    // Morto: não saiu, foi-se abaixo. Sem código inventado.
+    case "CONTAINER_PHASE_DEAD": return cauda ? `Dead ${cauda}` : "Dead";
+    // Saiu. Sem código capturado, a palavra é a do motor.
     case "CONTAINER_PHASE_EXITED":
-    case "CONTAINER_PHASE_DEAD":
-      return `Exited (${code ?? "?"})${reason ? ` ${reason}` : ""}`;
+      return cauda ? `Exited ${cauda}` : "Exited (unknown)";
     default: return phase.replace(/^CONTAINER_PHASE_/, "") || "—";
   }
 };

@@ -68,8 +68,24 @@ export type RunState = "running" | "error" | "stopped";
 export const runState = (status: string): RunState => {
   const s = status.toLowerCase();
   if (s.startsWith("up") || s === "running") return "running";
+  // `Dead` é o motor a dizer que o container se foi abaixo — não é um `stop`
+  // pedido por alguém. Antes caía em "stopped" porque o teste pedia DÍGITOS
+  // (`exited (N)`) e um container morto sem código capturado não os tem: um
+  // workload que rebentou aparecia como simplesmente parado.
+  if (s.startsWith("dead")) return "error";
   const code = /exited \((\d+)\)/.exec(s)?.[1];
   if (code && code !== "0") return "error";
+  // `Exited (unknown)` fica em "stopped" de propósito: o motor está a dizer
+  // que NÃO capturou o código, e dar-lhe "error" seria inventar a falha que
+  // ele se recusou a afirmar.
   return "stopped";
 };
-export const isOom = (status: string) => /\(137\)/.test(status);
+// Morto por falta de memória. Duas formas, e a segunda só existe porque o
+// motor tem DUAS portas que discordam: medido a 2026-12-04 sobre o MESMO
+// container, o `container ps` diz `Dead (OOMKilled)` e o contrato
+// `delonix.node.v1` diz `reason='Crashed'` sem código — ou seja, por esta
+// porta a informação do OOM perde-se, e o `(137)` sozinho nunca dispara.
+// Reconhecer também a palavra do motor faz isto funcionar no dia em que o
+// contrato a trouxer, sem inventar nada hoje.
+export const isOom = (status: string) =>
+  /\(137\)/.test(status) || /oomkilled/i.test(status);
