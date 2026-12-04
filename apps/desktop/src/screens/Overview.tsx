@@ -21,6 +21,10 @@ export function Overview() {
   const dash = useResource("dashboard", () => client.dash(), 5000);
   const wl = useResource(["workloads", namespace], () => client.workloads(namespace), 5000);
   const prov = useResource("providers", () => client.providers(), 60000);
+  // As portas publicadas chegam ao `localhost` do Mac. A chamada é a passagem
+  // de reconciliação (abre o que falta, fecha o que sobra), por isso o
+  // intervalo é também a frequência com que um container novo fica alcançável.
+  const fwd = useResource("forwards", () => client.forwards(), 5000);
   const images = useResource("images", () => client.images(), 30000);
   const volumes = useResource(["volumes", namespace], () => client.volumes(namespace), 30000);
 
@@ -186,6 +190,38 @@ export function Overview() {
             <span style={{ flex: count("broken"), background: "var(--bar-bad)" }} />
           </div>
           <span className="muted" style={{ fontSize: 12 }}>{count("works")} funcionam · {count("limited")} com limites · {count("broken")} não funcionam</span>
+        </section>
+      )}
+
+      {fwd.data && (fwd.data.open.length > 0 || fwd.data.skipped.length > 0) && (
+        <section aria-labelledby="fwd">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 24px 6px" }}>
+            <h2 id="fwd" style={{ margin: 0, fontSize: 13 }}>No localhost deste Mac</h2>
+            {fwd.data.guest && (
+              <span className="muted mono" style={{ fontSize: 11 }}>convidado {fwd.data.guest}</span>
+            )}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "0 24px 12px" }}>
+            {fwd.data.open.map((f) => (
+              <div key={f.port} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Chip tone="ok" dot>aberta</Chip>
+                <a className="mono" href={`http://localhost:${f.port}`} target="_blank" rel="noreferrer"
+                   style={{ color: "var(--tx)", fontWeight: 500 }}>
+                  localhost:{f.port}
+                </a>
+                <span className="muted mono" style={{ fontSize: 12 }}>
+                  → {f.container}:{f.container_port}
+                </span>
+              </div>
+            ))}
+            {fwd.data.skipped.map((k) => (
+              <div key={`${k.container}-${k.spec}`} style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <Chip tone="warn">não aberta</Chip>
+                <span className="mono" style={{ fontSize: 12 }}>{k.container}</span>
+                <span className="muted" style={{ fontSize: 12 }}>{k.reason}</span>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

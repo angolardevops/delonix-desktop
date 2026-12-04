@@ -1,5 +1,6 @@
 mod cli;
 mod exec;
+mod forward;
 pub mod grpc;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -21,6 +22,63 @@ async fn dlx_json(args: Vec<String>) -> Result<serde_json::Value, String> {
     }
     serde_json::from_str(&r.stdout)
         .map_err(|e| format!("JSON inválido de `delonix {}`: {e}", args.join(" ")))
+}
+
+/// Reencaminha para o `localhost` do Mac as portas que o convidado publica.
+///
+/// Uma passagem completa: lê o convidado, lê os containers, abre o que falta e
+/// fecha o que sobra. Idempotente — chamá-la duas vezes seguidas não mexe em
+/// nada. Sem convidado (Linux, Windows, ou o convidado em baixo) fecha tudo e
+/// devolve um estado vazio: lá o motor é local e a porta já está no
+/// `localhost` de quem a publicou.
+///
+/// Devolve SEMPRE o estado, recusas incluídas — uma porta que não abriu com a
+/// razão à frente vale mais que uma lista curta que parece saudável.
+#[tauri::command]
+async fn dlx_forward_sync(
+    forwards: tauri::State<'_, forward::Forwards>,
+) -> Result<forward::State, String> {
+    let status = match cli::exec(&["machine".into(), "status".into()]).await {
+        Ok(r) if r.ok => r.stdout,
+        // Sem `machine` no CLI (Linux/Windows) ou sem convidado: não é um erro
+        // a mostrar, é a ausência do problema.
+        _ => {
+            forwards.close_all();
+            return Ok(forward::State::default());
+        }
+    };
+    let Some(guest) = forward::guest_address(&status) else {
+        forwards.close_all();
+        return Ok(forward::State::default());
+    };
+
+    let ps = cli::exec(&["container".into(), "ps".into(), "-o".into(), "json".into()]).await?;
+    if !ps.ok {
+        return Err(if ps.stderr.trim().is_empty() {
+            format!("`delonix container ps` saiu com código {}", ps.code)
+        } else {
+            ps.stderr
+        });
+    }
+    #[derive(serde::Deserialize)]
+    struct Row {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        ports: String,
+    }
+    let rows: Vec<Row> = serde_json::from_str(&ps.stdout)
+        .map_err(|e| format!("JSON inválido de `delonix container ps`: {e}"))?;
+    let listed: Vec<forward::Listed> = rows
+        .into_iter()
+        .map(|r| forward::Listed { name: r.name, status: r.status, ports: r.ports })
+        .collect();
+
+    let (wants, mut skipped) = forward::plan(&listed);
+    skipped.extend(forwards.reconcile(guest, &wants).await);
+    Ok(forward::State { guest: Some(guest.to_string()), open: forwards.open(), skipped })
 }
 
 /// Execução de uma ação. Disruptivas e destrutivas exigem `confirm = true`,
@@ -217,6 +275,7 @@ pub fn run() {
         // amplo (read-only) vive em capabilities/default.json; a escrita NÃO
         // passa por aqui (ver `dlx_save_text`).
         .plugin(tauri_plugin_fs::init())
+        .manage(forward::Forwards::default())
         .manage(stream::Streams::default())
         .manage(stream::NodeLogs::default())
         .manage(stream::NodeEvents::default())
@@ -224,6 +283,7 @@ pub fn run() {
         .manage(exec::Execs::default())
         .invoke_handler(tauri::generate_handler![
             dlx_platform,
+            dlx_forward_sync,
             dlx_json,
             dlx_run,
             dlx_login,

@@ -390,6 +390,19 @@ export class MockClient implements DelonixClient {
   };
   backups = (_from?: string) => wait(backups);
   providers = () => wait(providers);
+  // O duplo local finge um convidado macOS com uma porta aberta e uma recusada,
+  // para que a secção do localhost tenha os DOIS lados sem enganar ninguém: é a
+  // recusa que ensina, e uma lista só com sucessos esconde o caso comum (o
+  // default do motor publica no loopback do convidado).
+  forwards = () => wait({
+    guest: "192.168.64.6",
+    open: [{ port: 8080, container: "loja-web", container_port: 80 }],
+    skipped: [{
+      container: "loja-api",
+      spec: "127.0.0.1:8081->80/tcp",
+      reason: "publicada só no loopback do convidado — republique com -p 0.0.0.0:8081:80",
+    }],
+  });
   doctor = () => wait(doctorItems);
   stackPlan = (_manifest?: string) => wait(mockPlan());
   stackApply = (_manifest?: string) => wait(undefined).then(() => { stackApplied = true; });
