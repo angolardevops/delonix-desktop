@@ -51,7 +51,7 @@ export function Sidebar() {
                 aria-label={sidebarCollapsed ? a.label : undefined}
                 onClick={() => target && go(target)}
               >
-                <Icon name={a.icon} />
+                <Icon name={a.icon} size={20} />
                 <span className="nav-label">{a.label}</span>
                 {count !== undefined && <span className="count">{count}</span>}
                 {!!badge && <span className="chip bad nav-badge" aria-label={`${badge} por resolver`}>{badge}</span>}

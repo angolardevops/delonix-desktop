@@ -11,7 +11,14 @@ button { font: inherit; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--mut); }
 .lbl { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
-.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* O tamanho vem do ATRIBUTO do <svg> (a prop `size` do componente), não
+   daqui. Media-se a 2026-12-04 num browser real: com `width: 16px` nesta
+   regra, um `<svg class="ic" width="13">` desenhava 16 e um `width="22"`
+   desenhava 16 também — o CSS ganha sempre ao atributo de apresentação. As
+   136 chamadas `<Icon size={...}>` da app (77 a pedir 13, 41 a pedir 12,
+   10 a pedir 14, e nenhuma acima de 20) eram
+   todas ignoradas: um parâmetro aceite e deitado fora. */
+.ic { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Estrutura da janela */
 .app { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); }

@@ -51,7 +51,14 @@ const PATHS: Record<string, string> = {
 
 export function Icon({ name, size = 16, label }: { name: keyof typeof PATHS | string; size?: number; label?: string }) {
   return (
-    <svg className="ic" viewBox="0 0 24 24" width={size} height={size} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    // O tamanho vai em `style` e não só nos atributos: um atributo de
+    // apresentação PERDE para qualquer regra CSS, e foi assim que um
+    // `width: 16px` no `.ic` manteve 136 chamadas `size={...}` sem efeito
+    // nenhum durante meses (medido num browser real a 2026-12-04: com a
+    // regra, um `width="13"` desenhava 16,0). Em `style` inline, a prop ganha
+    // mesmo que alguém reponha a regra — o defeito deixa de ser possível em
+    // vez de ficar só detectável.
+    <svg className="ic" viewBox="0 0 24 24" width={size} height={size} style={{ width: size, height: size }} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <path d={PATHS[name] ?? ""} />
     </svg>
   );
